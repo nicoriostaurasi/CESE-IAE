@@ -1,0 +1,2 @@
+timestamp,phase,exp_name,arch,seed,epochs,kd_mode,params,pred_espdl_kb,actual_espdl_kb,peak_ram_kb,macs_m,val_fp32_acc,val_int8_acc,drop_fp32_int8_pp,est_score,tiers_val,notes
+2026-11-28T01:18:30,P0,baseline_resnet56,resnet56,0,200,none,859492,948.32,949.0,48.0,125.754,72.91,72.59,0.31,1.0,none,Provided ResNet-56 baseline evaluated on val[512:] (4488 imgs); official test: 72.06% FP32 / 71.83% int8
