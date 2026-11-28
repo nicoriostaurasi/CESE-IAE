@@ -1,0 +1,16 @@
+salidas/
+datasets/
+*.espdl
+*.info
+*.pth
+!baseline_resnet56.pth
+*.onnx
+!baseline_resnet56.onnx
+!bronce.onnx
+!plata.onnx
+!oro.onnx
+ENUNCIADO.html
+__pycache__/
+.pytest_cache/
+.DS_Store
+baseline_resnet56.json
