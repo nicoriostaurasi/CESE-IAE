@@ -30,6 +30,7 @@ import inspect
 import os
 import sys
 import types
+from pathlib import Path
 
 # 0. Avoid Intel OpenMP shared-memory / duplicate library aborts on Darwin x86_64
 if (os.environ.get("KMP_DUPLICATE_LIB_OK") != "TRUE" or os.environ.get("OMP_NUM_THREADS") != "1") and (
@@ -63,10 +64,49 @@ try:
     from onnx import shape_inference
     import onnxsim
 
+    def _convert_constant_nodes_to_initializers(model: onnx.ModelProto) -> onnx.ModelProto:
+        g = model.graph
+        init_map = {i.name: i for i in g.initializer}
+        existing_inputs = {i.name for i in g.input}
+        kept_nodes = []
+        for n in g.node:
+            if n.op_type == "Constant" and len(n.output) == 1:
+                val_attr = next((a for a in n.attribute if a.name == "value"), None)
+                if val_attr is not None and val_attr.HasField("t"):
+                    t = onnx.TensorProto()
+                    t.CopyFrom(val_attr.t)
+                    t.name = n.output[0]
+                    if t.name not in init_map:
+                        g.initializer.append(t)
+                        init_map[t.name] = t
+                    if t.name not in existing_inputs:
+                        vi = onnx.helper.make_tensor_value_info(t.name, t.data_type, list(t.dims))
+                        g.input.append(vi)
+                        existing_inputs.add(t.name)
+                    continue
+            elif n.op_type == "Identity" and len(n.input) == 1 and len(n.output) == 1 and n.input[0] in init_map:
+                src = init_map[n.input[0]]
+                t = onnx.TensorProto()
+                t.CopyFrom(src)
+                t.name = n.output[0]
+                if t.name not in init_map:
+                    g.initializer.append(t)
+                    init_map[t.name] = t
+                if t.name not in existing_inputs:
+                    vi = onnx.helper.make_tensor_value_info(t.name, t.data_type, list(t.dims))
+                    g.input.append(vi)
+                    existing_inputs.add(t.name)
+                continue
+            kept_nodes.append(n)
+        del g.node[:]
+        g.node.extend(kept_nodes)
+        return model
+
     def _safe_simplify(model, *args, **kwargs):
         if isinstance(model, str):
             model = onnx.load(model)
         try:
+            model = _convert_constant_nodes_to_initializers(model)
             model = shape_inference.infer_shapes(model)
         except Exception:
             pass
