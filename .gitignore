@@ -1,0 +1,26 @@
+# Python y entornos locales
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.tp-tools/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Datos y resultados generados
+datasets/
+salidas/
+*.onnx
+*.onnx.data
+*.pth
+*.pt
+!/referencias/baseline_resnet56.onnx
+!/referencias/baseline_resnet56.pth
+*.espdl
+*.info
+
+# Configuración local
+.env
+.env.*
+!.env.example
