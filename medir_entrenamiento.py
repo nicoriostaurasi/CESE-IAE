@@ -13,6 +13,8 @@ from importlib.util import find_spec
 from pathlib import Path
 from time import perf_counter
 
+from duraciones import formatear_duracion
+
 
 REFERENCIAS = Path(__file__).resolve().parent / "referencias"
 
@@ -55,9 +57,19 @@ def medir_comando(*argumentos: str) -> float:
     return perf_counter() - inicio
 
 
+def guardar_medicion(ruta: Path, resumen: dict) -> None:
+    duraciones = {
+        campo.removeprefix("segundos_"): formatear_duracion(valor)
+        for campo, valor in resumen.items()
+        if campo.startswith("segundos_")
+    }
+    contenido = {**resumen, "duraciones": duraciones}
+    ruta.write_text(json.dumps(contenido, indent=2) + "\n", encoding="utf-8")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("nivel", nargs="?", choices=("bronce", "plata", "oro"), default="bronce")
+    parser.add_argument("nivel", nargs="?", choices=("bronce", "plata", "plata_ancha", "oro"), default="bronce")
     parser.add_argument("--epocas-prueba", type=int, default=5)
     parser.add_argument("--epocas-objetivo", type=int, default=100)
     parser.add_argument("--bs", type=int, default=128)
@@ -88,7 +100,7 @@ def main() -> None:
 
     # entrenar.py importa datos y modelos como módulos de su propia carpeta.
     sys.path.insert(0, str(REFERENCIAS))
-    import entrenar
+    import entrenar_con_checkpoint as entrenar
 
     entrenar.CONFIGS[args.nivel] = CANDIDATOS[args.nivel.capitalize()]
     marca = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -98,6 +110,7 @@ def main() -> None:
         sys.argv[0], args.nivel, "--epocas", str(args.epocas_prueba),
         "--bs", str(args.bs), "--seed", str(args.seed),
         "--nombre", nombre, "--salidas", str(salidas),
+        "--checkpoint-cada", str(args.epocas_prueba),
     ]
     if args.teacher is not None:
         sys.argv.extend(["--teacher", str(args.teacher.resolve())])
@@ -127,12 +140,13 @@ def main() -> None:
         "segundos_estimados_con_validacion": segundos_estimados,
         "pico_ram_proceso_bytes": ram_bytes,
     })
-    print(f"Promedio por época con validación: {segundos_por_epoca:.1f} s.", flush=True)
-    print(f"Estimación para {args.epocas_objetivo} épocas: {segundos_estimados / 60:.1f} min.", flush=True)
+    print(f"Prueba de entrenamiento completa: {formatear_duracion(segundos_entrenador)}.", flush=True)
+    print(f"Promedio por época con validación: {formatear_duracion(segundos_por_epoca)}.", flush=True)
+    print(f"Estimación para {args.epocas_objetivo} épocas: {formatear_duracion(segundos_estimados)}.", flush=True)
     print(f"Pico de RAM del proceso de entrenamiento: {ram_bytes / 1024**2:.0f} MiB.", flush=True)
 
     ruta_resumen = salidas / f"{nombre}.medicion.json"
-    ruta_resumen.write_text(json.dumps(resumen, indent=2) + "\n", encoding="utf-8")
+    guardar_medicion(ruta_resumen, resumen)
     if args.medir_etapas:
         onnx = str(salidas / f"{nombre}.onnx")
         print("Midiendo el filtro rápido de un ONNX ya exportado.", flush=True)
@@ -141,7 +155,7 @@ def main() -> None:
             "--json", str(salidas / f"{nombre}.estatico.json"),
         )
         resumen["segundos_filtro_estatico"] = filtro
-        ruta_resumen.write_text(json.dumps(resumen, indent=2) + "\n", encoding="utf-8")
+        guardar_medicion(ruta_resumen, resumen)
 
         print("Midiendo cuantización y validación float e int8.", flush=True)
         validacion = medir_comando(str(REFERENCIAS.parent / "experimento.py"), "validar", onnx)
@@ -151,9 +165,10 @@ def main() -> None:
             "segundos_cuantizacion_y_validacion": validacion,
             "segundos_estimados_flujo_hasta_validacion": total,
         })
-        ruta_resumen.write_text(json.dumps(resumen, indent=2) + "\n", encoding="utf-8")
-        print(f"Filtro estático: {filtro:.1f} s. Cuantización y validación: {validacion:.1f} s.")
-        print(f"Estimación total hasta validación: {total / 60:.1f} min.")
+        guardar_medicion(ruta_resumen, resumen)
+        print(f"Filtro estático: {formatear_duracion(filtro)}.")
+        print(f"Cuantización y validación: {formatear_duracion(validacion)}.")
+        print(f"Estimación total hasta validación: {formatear_duracion(total)}.")
     print(f"Medición guardada en {ruta_resumen}")
 
 

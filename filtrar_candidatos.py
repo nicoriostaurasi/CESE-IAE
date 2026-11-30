@@ -1,5 +1,6 @@
 """Exporta arquitecturas sin entrenar y comprueba su costo estático."""
 
+import argparse
 import json
 import os
 import subprocess
@@ -30,6 +31,14 @@ CANDIDATOS = {
             ("basic", 48, 1, 2, 1),
         ],
     },
+    "Plata_ancha": {
+        "stem": (24, 2),
+        "stages": [
+            ("basic", 24, 1, 1, 1),
+            ("basic", 40, 1, 2, 1),
+            ("basic", 64, 1, 2, 1),
+        ],
+    },
     "Oro": {
         "stem": (16, 2),
         "stages": [
@@ -42,6 +51,12 @@ CANDIDATOS = {
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    nombres = {nombre.lower(): nombre for nombre in CANDIDATOS}
+    parser.add_argument("candidato", nargs="?", choices=nombres)
+    args = parser.parse_args()
+    seleccion = [args.candidato] if args.candidato else list(nombres)
+
     salidas = DIRECTORIO / "salidas"
     salidas.mkdir(exist_ok=True)
     reglas = json.loads((DIRECTORIO / "reglas.json").read_text(encoding="utf-8"))
@@ -50,8 +65,10 @@ def main() -> int:
     todos_pasan = True
 
     torch.manual_seed(0)
-    for nivel, configuracion in CANDIDATOS.items():
-        nombre = nivel.lower()
+    for nombre in seleccion:
+        candidato = nombres[nombre]
+        configuracion = CANDIDATOS[candidato]
+        nivel = candidato.split("_", 1)[0]
         ruta_onnx = salidas / f"{nombre}_sin_entrenar.onnx"
         ruta_json = salidas / f"{nombre}_estatico.json"
         exportar_onnx(construir(configuracion), ruta_onnx, opset=13)
@@ -71,7 +88,7 @@ def main() -> int:
         )
         todos_pasan &= pasa
         estado = "pasa el filtro estático" if pasa else "supera el presupuesto"
-        print(f"{nivel}: {estado}.", flush=True)
+        print(f"{nombre}: {estado}.", flush=True)
 
     return 0 if todos_pasan else 1
 
