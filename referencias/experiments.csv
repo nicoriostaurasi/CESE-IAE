@@ -15,3 +15,6 @@ timestamp,phase,exp_name,arch,seed,epochs,kd_mode,params,pred_espdl_kb,actual_es
 2026-12-02T14:30:28,P2-KD-dryrun,KD_P1-Oro-A_dkd,P1-Oro-A,42,1,dkd,39052,55.9,56.31,14.0,1.974,1.56,1.56,0.0,0.0375,none,Track 2 Oro KD benchmark (dkd from resnet56)
 2026-12-02T14:30:39,P2-KD-dryrun,TAKD_P1-Oro-A_from_KD_P1-Plata_logit_std,P1-Oro-A,42,1,logit_std,39052,55.9,56.31,14.0,1.974,1.56,1.56,0.0,0.0375,none,Track 2 TAKD (KD_P1-Plata_logit_std -> P1-Oro-A)
 2026-12-02T14:31:34,P2-QAT-dryrun,P1-Oro-A_act-relu_qat,P1-Oro-A,42,1,self_kd_qat,39052,55.9,56.45,14.0,1.974,0.78,0.78,0.0,0.0376,none,Phase 2 Track 3 1-epoch CPU CLE+PoT-QAT verification
+2026-12-02T16:03:52,P3-Pareto-dryrun,P3-Comp-01_dkd,P3-Comp-01,42,1,dkd,42928,55.29,54.67,12.5,2.546,0.0,0.78,-0.781,0.0389,none,Phase 3 Pareto push DKD (NAS-Comp-01_trim_s1)
+2026-12-02T16:04:07,P3-QAT-dryrun,P3-Comp-01_dkd_qat,P3-Comp-01,42,1,self_kd_qat,42928,55.29,54.77,12.5,2.546,0.0,0.39,-0.391,0.039,none,Phase 3 Pareto push CLE+PoT-QAT recovery (NAS-Comp-01_trim_s1)
+2026-12-02T16:04:33,P3-Prune-dryrun,resnet56_pruned_w10-20-40_d3-3-3,resnet56_pruned,42,1,logit_std,110260,143.04,148.69,30.0,16.05,0.39,0.39,0.0,0.1422,none,Phase 3 1-epoch CPU structured ResNet-56 pruning ablation
