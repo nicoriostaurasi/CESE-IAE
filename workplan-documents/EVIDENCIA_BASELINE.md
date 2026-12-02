@@ -44,9 +44,23 @@ Cada corrida de desarrollo calibra int8 con **512 imágenes** y mide float e int
 | Plata ancha | Supervisado, 200 épocas | 60,45 % | 59,51 % | 119,6 KiB | 00:28:51 remota |
 | **Plata ancha** | **Destilación, 200 épocas** | **61,54 %** | **61,16 %** | **120,2 KiB** | **02:23:00 remota** |
 
-- **Bronce.** La destilación de 100 épocas reprodujo las mismas métricas en ambas PCs. Al pasar a 200 épocas, ganó 1,22 puntos int8. El mejor modelo supera el 63 % en validación por 0,12 puntos y cumple los límites de recursos. El resultado oficial del candidato queda pendiente de documentar.
-- **Plata.** Ensanchar la red, aumentar las épocas y destilar aportaron en total 5,48 puntos int8. El candidato de destilación cumple tamaño, MACs y pico de activaciones. Queda a 0,84 puntos del 62 % en validación, con una caída de cuantización de 0,38 puntos. El siguiente ajuste pendiente es probar otra ponderación de destilación manteniendo la arquitectura y el resto de la configuración.
-- **Oro.** El candidato pasó el filtro estático con 1,00 M MACs y 10 KiB de activaciones. Queda pendiente registrar entrenamiento y validación contra 52 % int8 y 64 KiB de .espdl.
+- **Bronce.** La destilación de 100 épocas reprodujo las mismas métricas en ambas PCs. Al pasar a 200 épocas, ganó 1,22 puntos int8. El mejor modelo supera el 63 % en validación por 0,12 puntos y cumple los límites de recursos. El candidato acreditó Bronce en el test oficial.
+- **Plata.** Ensanchar la red, aumentar las épocas y destilar aportaron en total 5,48 puntos int8. El candidato de destilación cumple tamaño, MACs y pico de activaciones. Queda a 0,84 puntos del 62 % en validación, con una caída de cuantización de 0,38 puntos. Los ensayos posteriores probaron cambios de temperatura, arquitectura, QAT, MixUp y ecualización. El candidato elegido fue el ajuste supervisado de 20 épocas sobre Plata ancha con T=2, con ecualización en los tres bloques residuales. Dio 62,95 % int8 en validación y acreditó Plata en el test oficial.
+- **Oro.** El candidato pasó el filtro estático con 1,00 M MACs y 10 KiB de activaciones. El entrenamiento supervisado de 100 épocas tardó 00:22:39 y alcanzó 52,14 % int8 en validación. El candidato acreditó Oro en el test oficial.
+
+## 5. Resultados oficiales
+
+Evaluación en CPU sobre las 10.000 imágenes de test de CIFAR-100. El evaluador confirmó los tres niveles.
+
+| Nivel | Accuracy int8 | Tamaño .espdl | MACs por imagen | Pico de activaciones |
+| --- | ---: | ---: | ---: | ---: |
+| Bronce | 63,51 % | 154,2 KiB | 9.669.088 | 18 KiB |
+| Plata | 62,11 % | 120,2 KiB | 5.361.920 | 18 KiB |
+| Oro | 52,34 % | 52,5 KiB | 998.592 | 10 KiB |
+
+- Modelo de Bronce y JSON oficial: `referencias/salidas/bronce_kd_200_remoto.onnx` y `referencias/salidas/bronce_kd_200_remoto.oficial.json`.
+- Modelo de Plata y JSON oficial: `referencias/salidas/plata_ancha_t2_ajuste20_eq_b1_b2_b3.onnx` y `referencias/salidas/plata_ancha_t2_ajuste20_eq_b1_b2_b3.oficial.json`.
+- Modelo de Oro y JSON oficial: `referencias/salidas/oro_supervisado_100_local.onnx` y `referencias/salidas/oro_supervisado_100_local.oficial.json`.
 
 ## Archivos y reproducción
 

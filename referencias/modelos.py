@@ -14,6 +14,8 @@ Tipos de bloque:
   - "basic": bloque residual de ResNet (conv3x3-BN-ReLU-conv3x3-BN + atajo).
              El atajo es una conv 1x1 + BN cuando cambia la forma (opción B:
              ESP-DL no tiene el zero-padding por canales de la opción A).
+  - "basic_se": bloque residual con atención por canal en la rama convolucional.
+             El último valor de la etapa controla la reducción de canales de la atención.
   - "ir":    inverted residual de MobileNetV2 (1x1 expand → dw3x3 → 1x1 project).
   - "dws":   depthwise separable (dw3x3 → 1x1), sin atajo.
 
@@ -47,6 +49,26 @@ class Basic(nn.Module):
         return self.relu(self.c2(self.c1(x)) + r)
 
 
+class BasicSE(Basic):
+    """Aplica squeeze-and-excitation antes de sumar el atajo residual."""
+
+    def __init__(self, cin, cout, s, exp=4):
+        super().__init__(cin, cout, s)
+        ocultos = max(1, cout // exp)
+        self.atencion = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            nn.Conv2d(cout, ocultos, 1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(ocultos, cout, 1),
+            nn.Hardsigmoid(),
+        )
+
+    def forward(self, x):
+        residual = x if self.atajo is None else self.atajo(x)
+        features = self.c2(self.c1(x))
+        return self.relu(features * self.atencion(features) + residual)
+
+
 class InvRes(nn.Module):
     def __init__(self, cin, cout, s, exp=4):
         super().__init__()
@@ -72,7 +94,7 @@ class DWS(nn.Module):
         return self.f(x)
 
 
-BLOQUES = {"basic": Basic, "ir": InvRes, "dws": DWS}
+BLOQUES = {"basic": Basic, "basic_se": BasicSE, "ir": InvRes, "dws": DWS}
 
 
 class Red(nn.Module):

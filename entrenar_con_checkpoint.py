@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import torch
@@ -33,6 +35,7 @@ def main():
     ap.add_argument("modelo", choices=sorted(CONFIGS))
     ap.add_argument("--epocas", type=int, default=200)
     ap.add_argument("--lr", type=float, default=0.1)
+    ap.add_argument("--mixup", type=float, default=0.0)
     ap.add_argument("--wd", type=float, default=5e-4)
     ap.add_argument("--bs", type=int, default=128)
     ap.add_argument("--teacher", type=Path, default=None)
@@ -42,10 +45,18 @@ def main():
     ap.add_argument("--nombre", default=None, help="nombre de salida (default: el del modelo)")
     ap.add_argument("--salidas", type=Path, default=SALIDAS, help="carpeta de salida")
     ap.add_argument("--checkpoint-cada", type=int, default=5)
+    ap.add_argument("--inicializar-desde", type=Path)
     ap.add_argument("--reanudar", action="store_true")
     args = ap.parse_args()
     if min(args.epocas, args.bs, args.checkpoint_cada) < 1:
         ap.error("Épocas, batch y frecuencia de checkpoint deben ser mayores que cero.")
+
+    if not math.isfinite(args.lr) or args.lr <= 0:
+        ap.error("--lr debe ser un número finito mayor que cero.")
+    if not math.isfinite(args.mixup) or args.mixup < 0:
+        ap.error("--mixup debe ser un número finito mayor o igual que cero.")
+    if args.inicializar_desde is not None and not args.inicializar_desde.is_file():
+        ap.error(f"No se encontró el archivo de pesos: {args.inicializar_desde}.")
 
     torch.manual_seed(args.seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -60,6 +71,12 @@ def main():
         "alpha": args.alpha, "T": args.T, "dispositivo": dev,
         "teacher_sha256": hashlib.sha256(args.teacher.read_bytes()).hexdigest() if args.teacher else None,
     }
+    if args.inicializar_desde is not None:
+        configuracion["pesos_iniciales_sha256"] = hashlib.sha256(
+            args.inicializar_desde.read_bytes()
+        ).hexdigest()
+    if args.mixup > 0:
+        configuracion["mixup"] = args.mixup
     guardado = None
     if args.reanudar:
         if not ruta_checkpoint.is_file():
@@ -76,6 +93,12 @@ def main():
     xva, yva = normalizar(d["val"][0].to(dev)), d["val"][1].to(dev)
 
     modelo = construir(args.modelo).to(dev).to(memory_format=torch.channels_last)
+    if args.inicializar_desde is not None and guardado is None:
+        pesos = torch.load(args.inicializar_desde, map_location="cpu", weights_only=True)
+        if pesos["cfg"] != cfg:
+            ap.error("Los pesos iniciales corresponden a otra arquitectura.")
+        modelo.load_state_dict(pesos["state_dict"])
+        print(f"[{nombre}] ajuste desde {args.inicializar_desde.name}", flush=True)
     n_params = sum(p.numel() for p in modelo.parameters())
     print(f"[{nombre}] parámetros: {n_params:,}")
 
@@ -95,6 +118,10 @@ def main():
                                                 div_factor=10, final_div_factor=1000)
     scaler = torch.amp.GradScaler(enabled=dev == "cuda")
 
+    mixup = torch.distributions.Beta(args.mixup, args.mixup) if args.mixup > 0 else None
+    if mixup is not None:
+        print(f"[{nombre}] MixUp activo (beta={args.mixup:g})", flush=True)
+
     hist, segundos_previos, epoca_guardada = [], 0.0, 0
     if guardado is not None:
         modelo.load_state_dict(guardado["modelo"])
@@ -111,14 +138,24 @@ def main():
 
     preparacion = time.monotonic() - inicio_preparacion
     print(f"[{nombre}] preparación para esta sesión: {formatear_duracion(preparacion)}", flush=True)
-    t0 = time.monotonic() - segundos_previos
+    inicio_sesion = time.monotonic()
+    t0 = inicio_sesion - segundos_previos
     for ep in range(epoca_guardada + 1, args.epocas + 1):
+        inicio_epoca = time.monotonic()
         modelo.train()
         for xb, yb in batches(xtr, ytr, args.bs, shuffle=True):
-            xb = augment(xb).contiguous(memory_format=torch.channels_last)
+            xb = augment(xb)
+            if mixup is not None:
+                proporcion = mixup.sample().item()
+                permutacion = torch.randperm(len(xb), device=xb.device)
+                xb = xb.lerp(xb[permutacion], 1 - proporcion)
+            xb = xb.contiguous(memory_format=torch.channels_last)
             with torch.autocast("cuda", dtype=torch.float16, enabled=dev == "cuda"):
                 s = modelo(xb)
                 loss = F.cross_entropy(s, yb)
+                if mixup is not None:
+                    loss_mezclada = F.cross_entropy(s, yb[permutacion])
+                    loss = proporcion * loss + (1 - proporcion) * loss_mezclada
                 if teacher is not None:
                     with torch.no_grad():
                         t = teacher(xb)
@@ -137,7 +174,8 @@ def main():
             hist.append({"epoca": ep, "val": acc, "seg": segundos, "duracion": duracion})
             print(f"[{nombre}] ep {ep:3d}  val {acc:.4f}  ({duracion})", flush=True)
 
-        if ep % args.checkpoint_cada == 0 or ep == args.epocas:
+        guardar_checkpoint = ep % args.checkpoint_cada == 0 or ep == args.epocas
+        if guardar_checkpoint:
             estado = {
                 "configuracion": configuracion,
                 "epoca": ep,
@@ -154,11 +192,19 @@ def main():
             temporal = ruta_checkpoint.with_suffix(".tmp")
             torch.save(estado, temporal)
             temporal.replace(ruta_checkpoint)
-            duracion_guardada = formatear_duracion(estado["segundos"])
-            print(
-                f"[{nombre}] checkpoint guardado en época {ep} | tiempo acumulado {duracion_guardada}",
-                flush=True,
-            )
+        ahora = time.monotonic()
+        promedio = (ahora - inicio_sesion) / (ep - epoca_guardada)
+        restante = promedio * (args.epocas - ep)
+        fin_estimado = datetime.now() + timedelta(seconds=restante)
+        etiqueta = "checkpoint guardado en época" if guardar_checkpoint else "época"
+        print(
+            f"[{nombre}] {etiqueta} {ep}/{args.epocas} ({ep / args.epocas:.1%})"
+            f" | última época {formatear_duracion(ahora - inicio_epoca)}"
+            f" | acumulado {formatear_duracion(ahora - t0)}"
+            f" | restante estimado {formatear_duracion(restante)}"
+            f" | fin estimado {fin_estimado:%d/%m %H:%M:%S}",
+            flush=True,
+        )
 
     inicio_exportacion = time.monotonic()
     entrenamiento = inicio_exportacion - t0

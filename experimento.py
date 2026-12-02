@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -19,12 +20,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     comandos = parser.add_subparsers(dest="accion", required=True)
     entrenamiento = comandos.add_parser("entrenar")
-    entrenamiento.add_argument("nivel", choices=("bronce", "plata", "plata_ancha", "oro"))
+    entrenamiento.add_argument("nivel", choices=("bronce", "plata", "plata_ancha", "plata_ancha28", "plata_residual", "plata_profunda", "plata_se", "oro"))
     entrenamiento.add_argument("--epocas", type=int, required=True)
     entrenamiento.add_argument("--bs", type=int, default=128)
+    entrenamiento.add_argument("--lr", type=float, default=0.1)
+    entrenamiento.add_argument("--mixup", type=float, default=0.0, help="Parámetro beta de MixUp; 0 lo desactiva.")
+    entrenamiento.add_argument("--inicializar-desde", type=Path, help="Pesos .pth para un ajuste nuevo.")
     entrenamiento.add_argument("--seed", type=int, default=0)
     entrenamiento.add_argument("--teacher", type=Path)
     entrenamiento.add_argument("--alpha", type=float, default=0.9, help="Peso de la pérdida de destilación (0 a 1).")
+    entrenamiento.add_argument(
+        "--temperatura", type=float, default=4.0, help="Temperatura de destilación (por defecto: 4).",
+    )
     entrenamiento.add_argument("--nombre", required=True)
     entrenamiento.add_argument("--checkpoint-cada", type=int, default=5)
     entrenamiento.add_argument("--reanudar", action="store_true")
@@ -36,8 +43,10 @@ def main() -> None:
     if args.accion == "entrenar":
         if not 0 <= args.alpha <= 1:
             entrenamiento.error("--alpha debe estar entre 0 y 1.")
-        if args.teacher is None and args.alpha != 0.9:
-            entrenamiento.error("--alpha personalizado requiere --teacher.")
+        if not math.isfinite(args.temperatura) or args.temperatura <= 0:
+            entrenamiento.error("--temperatura debe ser un número finito mayor que cero.")
+        if args.teacher is None and (args.alpha != 0.9 or args.temperatura != 4.0):
+            entrenamiento.error("--alpha o --temperatura personalizados requieren --teacher.")
         entrenar_candidato(args)
     else:
         validar(args.onnx.resolve())
@@ -52,11 +61,18 @@ def entrenar_candidato(args: argparse.Namespace) -> None:
     sys.argv = [
         sys.argv[0], args.nivel, "--epocas", str(args.epocas),
         "--bs", str(args.bs), "--seed", str(args.seed),
+        "--lr", str(args.lr),
+        "--mixup", str(args.mixup),
         "--nombre", args.nombre, "--salidas", str(SALIDAS),
         "--checkpoint-cada", str(args.checkpoint_cada),
     ]
     if args.teacher is not None:
-        sys.argv.extend(["--teacher", str(args.teacher.resolve()), "--alpha", str(args.alpha)])
+        sys.argv.extend([
+            "--teacher", str(args.teacher.resolve()),
+            "--alpha", str(args.alpha), "--T", str(args.temperatura),
+        ])
+    if args.inicializar_desde is not None:
+        sys.argv.extend(["--inicializar-desde", str(args.inicializar_desde.resolve())])
     if args.reanudar:
         sys.argv.append("--reanudar")
     entrenar.main()

@@ -39,6 +39,40 @@ CANDIDATOS = {
             ("basic", 64, 1, 2, 1),
         ],
     },
+    "Plata_ancha28": {
+        "stem": (28, 2),
+        "stages": [
+            ("basic", 28, 1, 1, 1),
+            ("basic", 40, 1, 2, 1),
+            ("basic", 64, 1, 2, 1),
+        ],
+    },
+    "Plata_residual": {
+        "stem": (24, 2),
+        "stages": [
+            ("basic", 24, 1, 1, 1),
+            ("ir", 24, 1, 1, 1),
+            ("basic", 40, 1, 2, 1),
+            ("basic", 64, 1, 2, 1),
+        ],
+    },
+    "Plata_profunda": {
+        "stem": (24, 2),
+        "stages": [
+            ("basic", 24, 1, 1, 1),
+            ("ir", 24, 1, 1, 1),
+            ("basic", 36, 2, 2, 1),
+            ("basic", 48, 1, 2, 1),
+        ],
+    },
+    "Plata_se": {
+        "stem": (24, 2),
+        "stages": [
+            ("basic", 24, 1, 1, 1),
+            ("basic_se", 40, 1, 2, 4),
+            ("basic", 64, 1, 2, 1),
+        ],
+    },
     "Oro": {
         "stem": (16, 2),
         "stages": [
