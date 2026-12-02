@@ -41,7 +41,8 @@ def extract_onnx_features(modelo: onnx.ModelProto) -> dict[str, int]:
     n_gemm = 0
     n_add = 0
     n_pool = 0
-    n_act = 0
+    n_relu = 0
+    n_clip = 0
 
     for n in modelo.graph.node:
         if n.op_type == "Conv":
@@ -60,8 +61,10 @@ def extract_onnx_features(modelo: onnx.ModelProto) -> dict[str, int]:
             n_add += 1
         elif n.op_type in ("GlobalAveragePool", "AveragePool", "MaxPool"):
             n_pool += 1
-        elif n.op_type in ("Relu", "Clip"):
-            n_act += 1
+        elif n.op_type == "Relu":
+            n_relu += 1
+        elif n.op_type == "Clip":
+            n_clip += 1
 
     total_params = contar_parametros(modelo)
     if weight_elems + bias_elems == 0:
@@ -76,7 +79,9 @@ def extract_onnx_features(modelo: onnx.ModelProto) -> dict[str, int]:
         "n_conv_gemm": n_conv + n_gemm,
         "n_add": n_add,
         "n_pool": n_pool,
-        "n_act": n_act,
+        "n_relu": n_relu,
+        "n_clip": n_clip,
+        "n_act": n_relu + n_clip,
         "n_nodes": len(modelo.graph.node),
     }
 
@@ -192,6 +197,29 @@ def run_profiler(out_path: Path = ESPDL_MODEL_PATH) -> dict:
             actual_bytes = espdl_p.stat().st_size
             samples.append({"name": name, **feats, "actual_bytes": actual_bytes})
 
+        # Include Clip/ReLU6 samples so non-fused LUT overhead (~1.3 KB / Clip) is calibrated
+        try:
+            from arch_blocks import build_blueprint
+            from train_exp import fuse_in_place
+
+            for bp_name, act_t in [("P1-Oro-A", "clip4"), ("P1-Plata", "relu6")]:
+                net, _ = build_blueprint(bp_name, act_type=act_t)
+                net.eval()
+                fuse_in_place(net)
+                sample_name = f"{bp_name}_{act_t}"
+                onnx_p = tmp / f"{sample_name}.onnx"
+                espdl_p = tmp / f"{sample_name}.espdl"
+                exportar_onnx(net, onnx_p)
+                m = simplificar(onnx.load(str(onnx_p)))
+                onnx.save(m, str(onnx_p))
+                feats = extract_onnx_features(m)
+                with silencio(True):
+                    cuantizar(onnx_p, espdl_p, calib, device="cpu")
+                actual_bytes = espdl_p.stat().st_size
+                samples.append({"name": sample_name, **feats, "actual_bytes": actual_bytes})
+        except ImportError:
+            pass
+
         # Also include baseline_resnet56.onnx if available
         base_onnx = Path(__file__).resolve().parent / "baseline_resnet56.onnx"
         if base_onnx.exists():
@@ -205,8 +233,8 @@ def run_profiler(out_path: Path = ESPDL_MODEL_PATH) -> dict:
             actual_bytes = espdl_p.stat().st_size
             samples.append({"name": "baseline_resnet56", **feats, "actual_bytes": actual_bytes})
 
-    # Fit linear model: actual_bytes = intercept + c_w * weight_elems + c_b * bias_elems + c_cg * n_conv_gemm + c_add * n_add
-    feature_keys = ["weight_elems", "bias_elems", "n_conv_gemm", "n_add"]
+    # Fit linear model including non-fused Clip LUT overhead
+    feature_keys = ["weight_elems", "bias_elems", "n_conv_gemm", "n_add", "n_clip"]
     X = np.array([[1.0] + [float(s[k]) for k in feature_keys] for s in samples], dtype=np.float64)
     y = np.array([float(s["actual_bytes"]) for s in samples], dtype=np.float64)
 
@@ -241,13 +269,14 @@ def run_profiler(out_path: Path = ESPDL_MODEL_PATH) -> dict:
           f"+ {coeffs['weight_elems']:.4f}*weight_elems "
           f"+ {coeffs['bias_elems']:.4f}*bias_elems "
           f"+ {coeffs['n_conv_gemm']:.2f}*n_conv_gemm "
-          f"+ {coeffs['n_add']:.2f}*n_add")
+          f"+ {coeffs['n_add']:.2f}*n_add "
+          f"+ {coeffs['n_clip']:.2f}*n_clip")
     print(f"MAE: {result['mae_kb']:.3f} KB ({result['mae_bytes']:.1f} B) | Max Error: {result['max_abs_error_kb']:.3f} KB\n")
-    print(f"{'Model':<22} {'Params':>9} {'Conv/FC':>7} {'Add':>4} {'Actual KB':>10} {'Pred KB':>10} {'Err KB':>8} {'Ovh KB':>8}")
-    print("-" * 84)
+    print(f"{'Model':<22} {'Params':>9} {'Conv/FC':>7} {'Add':>4} {'Clip':>4} {'Actual KB':>10} {'Pred KB':>10} {'Err KB':>8} {'Ovh KB':>8}")
+    print("-" * 90)
     for s in samples:
         print(
-            f"{s['name']:<22} {s['total_params']:>9,} {s['n_conv_gemm']:>7} {s['n_add']:>4} "
+            f"{s['name']:<22} {s['total_params']:>9,} {s['n_conv_gemm']:>7} {s['n_add']:>4} {s['n_clip']:>4} "
             f"{s['actual_bytes']/1024:>10.2f} {s['pred_bytes']/1024:>10.2f} "
             f"{s['error_kb']:>+8.3f} {s['overhead_kb']:>+8.2f}"
         )

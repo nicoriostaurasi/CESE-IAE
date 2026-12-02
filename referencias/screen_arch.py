@@ -13,6 +13,8 @@ Computes:
 from __future__ import annotations
 
 import argparse
+import copy
+import inspect
 import json
 import sys
 import tempfile
@@ -21,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 import onnx
+import torch
 import torch.nn as nn
 
 from evaluar import (
@@ -112,10 +115,33 @@ def screen_onnx_model(modelo: onnx.ModelProto, name: str = "model", espdl_spec: 
     }
 
 
+def _fuse_recursive(module: nn.Module) -> nn.Module:
+    for child in module.children():
+        _fuse_recursive(child)
+    if hasattr(module, "fuse") and callable(module.fuse):
+        module.fuse()
+    return module
+
+
+def _export_onnx_compat(module: nn.Module, path: Path) -> None:
+    m = copy.deepcopy(module).eval().cpu()
+    _fuse_recursive(m)
+    x = torch.randn(1, 3, 32, 32)
+    kwargs = {
+        "input_names": ["input"],
+        "output_names": ["logits"],
+        "opset_version": 13,
+        "do_constant_folding": True,
+    }
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        kwargs["dynamo"] = False
+    torch.onnx.export(m, x, str(path), **kwargs)
+
+
 def screen_pytorch_module(module: nn.Module, name: str = "model", espdl_spec: dict | None = None) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         p = Path(tmp) / f"{name}.onnx"
-        exportar_onnx(module, p)
+        _export_onnx_compat(module, p)
         m = onnx.load(str(p))
         return screen_onnx_model(m, name=name, espdl_spec=espdl_spec)
 
@@ -137,7 +163,8 @@ def print_screen_report(r: dict) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("target", help="Ruta a un archivo .onnx, nombre en modelos.CONFIGS, o JSON de cfg")
+    ap.add_argument("target", help="Ruta a .onnx, nombre en modelos.CONFIGS o arch_blocks.BLUEPRINTS, o JSON de cfg")
+    ap.add_argument("--act", default="relu", choices=["relu", "relu6", "clip4"], help="Activación para BLUEPRINTS")
     ap.add_argument("--json", type=Path, help="Guardar reporte en JSON")
     args = ap.parse_args()
 
@@ -150,9 +177,19 @@ def main() -> int:
         net = construir(args.target)
         res = screen_pytorch_module(net, name=args.target, espdl_spec=spec)
     else:
-        cfg = json.loads(args.target)
-        net = construir(cfg)
-        res = screen_pytorch_module(net, name="custom_cfg", espdl_spec=spec)
+        try:
+            from arch_blocks import BLUEPRINTS, build_blueprint
+        except ImportError:
+            BLUEPRINTS = {}
+            build_blueprint = None
+
+        if build_blueprint is not None and args.target in BLUEPRINTS:
+            net, _ = build_blueprint(args.target, act_type=args.act)
+            res = screen_pytorch_module(net, name=args.target, espdl_spec=spec)
+        else:
+            cfg = json.loads(args.target)
+            net = construir(cfg)
+            res = screen_pytorch_module(net, name="custom_cfg", espdl_spec=spec)
 
     print_screen_report(res)
     if args.json:
