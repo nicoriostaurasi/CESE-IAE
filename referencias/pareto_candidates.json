@@ -1,0 +1,776 @@
+{
+  "exchange_rate_kb_per_1m_macs": 7.5464,
+  "base_profiles": [
+    {
+      "name": "NAS-Comp-01",
+      "cfg": {
+        "stem": [
+          16,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            20,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            48,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "bottleneck",
+            72,
+            1,
+            1,
+            {
+              "ratio": 0.5,
+              "res": false
+            }
+          ]
+        ],
+        "head": 128,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-01",
+        "valid": true,
+        "errores": [],
+        "parametros": 45760,
+        "pred_espdl_bytes": 61751,
+        "pred_espdl_kb": 60.3,
+        "pico_activaciones_bytes": 12800,
+        "pico_activaciones_kb": 12.5,
+        "pico_en": "Conv /features/features.5/conv/Conv",
+        "macs": 2721536,
+        "macs_m": 2.722,
+        "n_conv_gemm": 11,
+        "n_add": 0,
+        "est_score": 0.0426,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 10.8
+      },
+      "actual_espdl_kb": 59.94,
+      "stage_breakdown": [
+        {
+          "stage": "stem(16x16)",
+          "cin": 3,
+          "cout": 16,
+          "layers": 1,
+          "params": 448,
+          "macs": 110592,
+          "param_pct": 1.0,
+          "mac_pct": 4.1,
+          "kb_equiv_score_cost": 2.3
+        },
+        {
+          "stage": "s0_qarep(16x16)",
+          "cin": 20,
+          "cout": 20,
+          "layers": 1,
+          "params": 2900,
+          "macs": 737280,
+          "param_pct": 6.3,
+          "mac_pct": 27.1,
+          "kb_equiv_score_cost": 9.43
+        },
+        {
+          "stage": "s1_dws(8x8)",
+          "cin": 48,
+          "cout": 48,
+          "layers": 4,
+          "params": 4040,
+          "macs": 248064,
+          "param_pct": 8.8,
+          "mac_pct": 9.1,
+          "kb_equiv_score_cost": 9.94
+        },
+        {
+          "stage": "s2_bottleneck(8x8)",
+          "cin": 72,
+          "cout": 72,
+          "layers": 3,
+          "params": 16128,
+          "macs": 1022976,
+          "param_pct": 35.2,
+          "mac_pct": 37.6,
+          "kb_equiv_score_cost": 26.56
+        },
+        {
+          "stage": "head(8x8)",
+          "cin": 72,
+          "cout": 128,
+          "layers": 1,
+          "params": 9344,
+          "macs": 589824,
+          "param_pct": 20.4,
+          "mac_pct": 21.7,
+          "kb_equiv_score_cost": 14.61
+        },
+        {
+          "stage": "fc(100)",
+          "cin": 128,
+          "cout": 100,
+          "layers": 1,
+          "params": 12900,
+          "macs": 12800,
+          "param_pct": 28.2,
+          "mac_pct": 0.5,
+          "kb_equiv_score_cost": 13.73
+        }
+      ]
+    },
+    {
+      "name": "NAS-Comp-04",
+      "cfg": {
+        "stem": [
+          20,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            28,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            96,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            96,
+            2,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": 128,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-04",
+        "valid": true,
+        "errores": [],
+        "parametros": 54552,
+        "pred_espdl_bytes": 70109,
+        "pred_espdl_kb": 68.47,
+        "pico_activaciones_bytes": 14336,
+        "pico_activaciones_kb": 14.0,
+        "pico_en": "Conv /features/features.5/conv/Conv",
+        "macs": 3706112,
+        "macs_m": 3.706,
+        "n_conv_gemm": 10,
+        "n_add": 0,
+        "est_score": 0.0508,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 2.9
+      },
+      "actual_espdl_kb": 68.09,
+      "stage_breakdown": [
+        {
+          "stage": "stem(16x16)",
+          "cin": 3,
+          "cout": 20,
+          "layers": 1,
+          "params": 560,
+          "macs": 138240,
+          "param_pct": 1.0,
+          "mac_pct": 3.7,
+          "kb_equiv_score_cost": 2.62
+        },
+        {
+          "stage": "s0_qarep(16x16)",
+          "cin": 28,
+          "cout": 28,
+          "layers": 1,
+          "params": 5068,
+          "macs": 1290240,
+          "param_pct": 9.3,
+          "mac_pct": 34.8,
+          "kb_equiv_score_cost": 15.72
+        },
+        {
+          "stage": "s1_dws(8x8)",
+          "cin": 96,
+          "cout": 96,
+          "layers": 2,
+          "params": 3064,
+          "macs": 188160,
+          "param_pct": 5.6,
+          "mac_pct": 5.1,
+          "kb_equiv_score_cost": 6.47
+        },
+        {
+          "stage": "s2_dws(8x8)",
+          "cin": 96,
+          "cout": 96,
+          "layers": 4,
+          "params": 20544,
+          "macs": 1290240,
+          "param_pct": 37.7,
+          "mac_pct": 34.8,
+          "kb_equiv_score_cost": 33.92
+        },
+        {
+          "stage": "head(8x8)",
+          "cin": 96,
+          "cout": 128,
+          "layers": 1,
+          "params": 12416,
+          "macs": 786432,
+          "param_pct": 22.8,
+          "mac_pct": 21.2,
+          "kb_equiv_score_cost": 19.09
+        },
+        {
+          "stage": "fc(100)",
+          "cin": 128,
+          "cout": 100,
+          "layers": 1,
+          "params": 12900,
+          "macs": 12800,
+          "param_pct": 23.6,
+          "mac_pct": 0.3,
+          "kb_equiv_score_cost": 13.73
+        }
+      ]
+    },
+    {
+      "name": "NAS-Comp-05",
+      "cfg": {
+        "stem": [
+          12,
+          1,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            20,
+            3,
+            2,
+            {}
+          ],
+          [
+            "qarep",
+            72,
+            1,
+            2,
+            {}
+          ],
+          [
+            "dws",
+            128,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-05",
+        "valid": true,
+        "errores": [],
+        "parametros": 63544,
+        "pred_espdl_bytes": 80000,
+        "pred_espdl_kb": 78.12,
+        "pico_activaciones_bytes": 17408,
+        "pico_activaciones_kb": 17.0,
+        "pico_en": "Conv /features/features.1/rbr_reparam/Conv",
+        "macs": 4008576,
+        "macs_m": 4.009,
+        "n_conv_gemm": 10,
+        "n_add": 1,
+        "est_score": 0.0571,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 2.8
+      },
+      "actual_espdl_kb": 77.84,
+      "stage_breakdown": [
+        {
+          "stage": "stem(32x32)",
+          "cin": 3,
+          "cout": 12,
+          "layers": 1,
+          "params": 336,
+          "macs": 331776,
+          "param_pct": 0.5,
+          "mac_pct": 8.3,
+          "kb_equiv_score_cost": 3.86
+        },
+        {
+          "stage": "s0_qarep(16x16)",
+          "cin": 20,
+          "cout": 20,
+          "layers": 3,
+          "params": 9420,
+          "macs": 2396160,
+          "param_pct": 14.8,
+          "mac_pct": 59.8,
+          "kb_equiv_score_cost": 30.37
+        },
+        {
+          "stage": "s1_qarep(8x8)",
+          "cin": 72,
+          "cout": 72,
+          "layers": 1,
+          "params": 13032,
+          "macs": 829440,
+          "param_pct": 20.5,
+          "mac_pct": 20.7,
+          "kb_equiv_score_cost": 20.02
+        },
+        {
+          "stage": "s2_dws(4x4)",
+          "cin": 128,
+          "cout": 128,
+          "layers": 4,
+          "params": 27856,
+          "macs": 438400,
+          "param_pct": 43.8,
+          "mac_pct": 10.9,
+          "kb_equiv_score_cost": 34.64
+        },
+        {
+          "stage": "fc(100)",
+          "cin": 128,
+          "cout": 100,
+          "layers": 1,
+          "params": 12900,
+          "macs": 12800,
+          "param_pct": 20.3,
+          "mac_pct": 0.3,
+          "kb_equiv_score_cost": 13.73
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "name": "P3-Comp-01",
+      "source_tag": "NAS-Comp-01_trim_s1",
+      "cfg": {
+        "stem": [
+          16,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            20,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            48,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "bottleneck",
+            72,
+            1,
+            1,
+            {
+              "ratio": 0.5,
+              "res": false
+            }
+          ]
+        ],
+        "head": 128,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "P3-Comp-01",
+        "valid": true,
+        "errores": [],
+        "parametros": 42928,
+        "pred_espdl_bytes": 56619,
+        "pred_espdl_kb": 55.29,
+        "pico_activaciones_bytes": 12800,
+        "pico_activaciones_kb": 12.5,
+        "pico_en": "Conv /features/features.4/conv/Conv",
+        "macs": 2546432,
+        "macs_m": 2.546,
+        "n_conv_gemm": 9,
+        "n_add": 0,
+        "est_score": 0.0393,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 2.5
+      },
+      "actual_espdl_kb": 54.67,
+      "actual_score": 0.0389
+    },
+    {
+      "name": "P3-Comp-02",
+      "source_tag": "NAS-Comp-01_orig",
+      "cfg": {
+        "stem": [
+          16,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            20,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            48,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "bottleneck",
+            72,
+            1,
+            1,
+            {
+              "ratio": 0.5,
+              "res": false
+            }
+          ]
+        ],
+        "head": 128,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "P3-Comp-02",
+        "valid": true,
+        "errores": [],
+        "parametros": 45760,
+        "pred_espdl_bytes": 61751,
+        "pred_espdl_kb": 60.3,
+        "pico_activaciones_bytes": 12800,
+        "pico_activaciones_kb": 12.5,
+        "pico_en": "Conv /features/features.5/conv/Conv",
+        "macs": 2721536,
+        "macs_m": 2.722,
+        "n_conv_gemm": 11,
+        "n_add": 0,
+        "est_score": 0.0426,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 3.1
+      },
+      "actual_espdl_kb": 59.94,
+      "actual_score": 0.0424
+    },
+    {
+      "name": "P3-Comp-03",
+      "source_tag": "NAS-Comp-04_shave_l16_p8",
+      "cfg": {
+        "stem": [
+          20,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            28,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            88,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            80,
+            2,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": 112,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "P3-Comp-03",
+        "valid": true,
+        "errores": [],
+        "parametros": 44112,
+        "pred_espdl_bytes": 59240,
+        "pred_espdl_kb": 57.85,
+        "pico_activaciones_bytes": 12288,
+        "pico_activaciones_kb": 12.0,
+        "pico_en": "Conv /features/features.1/rbr_reparam/Conv",
+        "macs": 3143872,
+        "macs_m": 3.144,
+        "n_conv_gemm": 10,
+        "n_add": 0,
+        "est_score": 0.043,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 2.6
+      },
+      "actual_espdl_kb": 57.7,
+      "actual_score": 0.0429
+    },
+    {
+      "name": "P3-Comp-04",
+      "source_tag": "NAS-Comp-04_shave_l16_p0",
+      "cfg": {
+        "stem": [
+          20,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            28,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            96,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            80,
+            2,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": 112,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "P3-Comp-04",
+        "valid": true,
+        "errores": [],
+        "parametros": 45064,
+        "pred_espdl_bytes": 60245,
+        "pred_espdl_kb": 58.83,
+        "pico_activaciones_bytes": 12288,
+        "pico_activaciones_kb": 12.0,
+        "pico_en": "Conv /features/features.1/rbr_reparam/Conv",
+        "macs": 3203776,
+        "macs_m": 3.204,
+        "n_conv_gemm": 10,
+        "n_add": 0,
+        "est_score": 0.0437,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 2.3
+      },
+      "actual_espdl_kb": 58.64,
+      "actual_score": 0.0436
+    },
+    {
+      "name": "P3-Comp-05",
+      "source_tag": "NAS-Comp-04_shave_l8_p0",
+      "cfg": {
+        "stem": [
+          20,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            28,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            96,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            88,
+            2,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": 120,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "P3-Comp-05",
+        "valid": true,
+        "errores": [],
+        "parametros": 49680,
+        "pred_espdl_bytes": 65046,
+        "pred_espdl_kb": 63.52,
+        "pico_activaciones_bytes": 13312,
+        "pico_activaciones_kb": 13.0,
+        "pico_en": "Conv /features/features.5/conv/Conv",
+        "macs": 3446752,
+        "macs_m": 3.447,
+        "n_conv_gemm": 10,
+        "n_add": 0,
+        "est_score": 0.0472,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 2.4
+      },
+      "actual_espdl_kb": 63.31,
+      "actual_score": 0.0471
+    },
+    {
+      "name": "P3-Comp-06",
+      "source_tag": "NAS-Comp-04_shave_l0_p16",
+      "cfg": {
+        "stem": [
+          20,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            28,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            80,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            96,
+            2,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": 128,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "P3-Comp-06",
+        "valid": true,
+        "errores": [],
+        "parametros": 52392,
+        "pred_espdl_bytes": 67835,
+        "pred_espdl_kb": 66.25,
+        "pico_activaciones_bytes": 14336,
+        "pico_activaciones_kb": 14.0,
+        "pico_en": "Conv /features/features.5/conv/Conv",
+        "macs": 3569920,
+        "macs_m": 3.57,
+        "n_conv_gemm": 10,
+        "n_add": 0,
+        "est_score": 0.0491,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 2.6
+      },
+      "actual_espdl_kb": 65.89,
+      "actual_score": 0.0489
+    }
+  ]
+}

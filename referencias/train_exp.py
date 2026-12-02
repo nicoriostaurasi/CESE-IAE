@@ -375,13 +375,16 @@ def build_model_by_name(arch_name: str, act_type: str = "relu") -> tuple[nn.Modu
 
         if arch_name in BLUEPRINTS:
             return build_blueprint(arch_name, act_type=act_type)
-        nas_file = ROOT_DIR / "nas_candidates.json"
-        if nas_file.exists():
-            nas_data = json.loads(nas_file.read_text())
-            for group_key in ("competition", "oro", "all_selected"):
-                for item in nas_data.get(group_key, []):
-                    if item.get("name") == arch_name:
-                        return build_blueprint(item["cfg"], act_type=act_type)
+        for cand_file, group_keys in (
+            (ROOT_DIR / "nas_candidates.json", ("competition", "oro", "all_selected")),
+            (ROOT_DIR / "pareto_candidates.json", ("variants", "base_profiles")),
+        ):
+            if cand_file.exists():
+                cand_data = json.loads(cand_file.read_text())
+                for group_key in group_keys:
+                    for item in cand_data.get(group_key, []):
+                        if item.get("name") == arch_name and "cfg" in item:
+                            return build_blueprint(item["cfg"], act_type=act_type)
         if arch_name.strip().startswith("{"):
             cfg = json.loads(arch_name)
             if isinstance(cfg.get("stem"), list) and len(cfg["stem"]) == 3:
