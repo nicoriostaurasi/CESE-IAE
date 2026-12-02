@@ -1,0 +1,982 @@
+{
+  "seed": 42,
+  "total_screened": 6000,
+  "competition_feasible": 837,
+  "oro_feasible": 205,
+  "elapsed_sec": 1.69,
+  "competition": [
+    {
+      "name": "NAS-Comp-01",
+      "frontier": "competition",
+      "family": "s2_bottleneck+dws+qarep",
+      "cfg": {
+        "stem": [
+          16,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            20,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            48,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "bottleneck",
+            72,
+            1,
+            1,
+            {
+              "ratio": 0.5,
+              "res": false
+            }
+          ]
+        ],
+        "head": 128,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-01",
+        "valid": true,
+        "errores": [],
+        "parametros": 45760,
+        "pred_espdl_bytes": 61751,
+        "pred_espdl_kb": 60.3,
+        "pico_activaciones_bytes": 12800,
+        "pico_activaciones_kb": 12.5,
+        "pico_en": "Conv /features/features.5/conv/Conv",
+        "macs": 2721536,
+        "macs_m": 2.722,
+        "n_conv_gemm": 11,
+        "n_add": 0,
+        "est_score": 0.0426,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 6.3
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Comp-02",
+      "frontier": "competition",
+      "family": "s1_dws+qarep",
+      "cfg": {
+        "stem": [
+          20,
+          1,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "dws",
+            20,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "qarep",
+            40,
+            1,
+            2,
+            {}
+          ],
+          [
+            "dws",
+            128,
+            2,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-02",
+        "valid": true,
+        "errores": [],
+        "parametros": 45380,
+        "pred_espdl_bytes": 61510,
+        "pred_espdl_kb": 60.07,
+        "pico_activaciones_bytes": 25600,
+        "pico_activaciones_kb": 25.0,
+        "pico_en": "Conv /features/features.1/dw/rbr_reparam/Conv",
+        "macs": 2796544,
+        "macs_m": 2.797,
+        "n_conv_gemm": 11,
+        "n_add": 0,
+        "est_score": 0.0428,
+        "tiers_structural": [
+          "Bronce"
+        ],
+        "elapsed_ms": 3.3
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Comp-03",
+      "frontier": "competition",
+      "family": "s2_dws+qarep",
+      "cfg": {
+        "stem": [
+          24,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            20,
+            1,
+            1,
+            {}
+          ],
+          [
+            "qarep",
+            40,
+            2,
+            2,
+            {}
+          ],
+          [
+            "dws",
+            72,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            128,
+            1,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-03",
+        "valid": true,
+        "errores": [],
+        "parametros": 58984,
+        "pred_espdl_bytes": 75530,
+        "pred_espdl_kb": 73.76,
+        "pico_activaciones_bytes": 11264,
+        "pico_activaciones_kb": 11.0,
+        "pico_en": "Conv /features/features.1/rbr_reparam/Conv",
+        "macs": 2969984,
+        "macs_m": 2.97,
+        "n_conv_gemm": 11,
+        "n_add": 0,
+        "est_score": 0.0507,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 4.6
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Comp-04",
+      "frontier": "competition",
+      "family": "s2_dws+qarep",
+      "cfg": {
+        "stem": [
+          20,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            28,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            96,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            96,
+            2,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": 128,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-04",
+        "valid": true,
+        "errores": [],
+        "parametros": 54552,
+        "pred_espdl_bytes": 70109,
+        "pred_espdl_kb": 68.47,
+        "pico_activaciones_bytes": 14336,
+        "pico_activaciones_kb": 14.0,
+        "pico_en": "Conv /features/features.5/conv/Conv",
+        "macs": 3706112,
+        "macs_m": 3.706,
+        "n_conv_gemm": 10,
+        "n_add": 0,
+        "est_score": 0.0508,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 2.6
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Comp-05",
+      "frontier": "competition",
+      "family": "s1_dws+qarep",
+      "cfg": {
+        "stem": [
+          12,
+          1,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            20,
+            3,
+            2,
+            {}
+          ],
+          [
+            "qarep",
+            72,
+            1,
+            2,
+            {}
+          ],
+          [
+            "dws",
+            128,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-05",
+        "valid": true,
+        "errores": [],
+        "parametros": 63544,
+        "pred_espdl_bytes": 80000,
+        "pred_espdl_kb": 78.12,
+        "pico_activaciones_bytes": 17408,
+        "pico_activaciones_kb": 17.0,
+        "pico_en": "Conv /features/features.1/rbr_reparam/Conv",
+        "macs": 4008576,
+        "macs_m": 4.009,
+        "n_conv_gemm": 10,
+        "n_add": 1,
+        "est_score": 0.0571,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 3.0
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Comp-06",
+      "frontier": "competition",
+      "family": "s1_bottleneck+dws+qarep",
+      "cfg": {
+        "stem": [
+          20,
+          1,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            20,
+            2,
+            2,
+            {}
+          ],
+          [
+            "bottleneck",
+            72,
+            1,
+            2,
+            {
+              "ratio": 0.5,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            128,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-06",
+        "valid": true,
+        "errores": [],
+        "parametros": 63676,
+        "pred_espdl_bytes": 80486,
+        "pred_espdl_kb": 78.6,
+        "pico_activaciones_bytes": 25600,
+        "pico_activaciones_kb": 25.0,
+        "pico_en": "Conv /features/features.1/rbr_reparam/Conv",
+        "macs": 3944064,
+        "macs_m": 3.944,
+        "n_conv_gemm": 11,
+        "n_add": 0,
+        "est_score": 0.0571,
+        "tiers_structural": [
+          "Bronce"
+        ],
+        "elapsed_ms": 2.9
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Comp-07",
+      "frontier": "competition",
+      "family": "s2_bottleneck+dws+qarep",
+      "cfg": {
+        "stem": [
+          16,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            48,
+            1,
+            1,
+            {}
+          ],
+          [
+            "bottleneck",
+            72,
+            1,
+            2,
+            {
+              "ratio": 0.5,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            128,
+            2,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-07",
+        "valid": true,
+        "errores": [],
+        "parametros": 64292,
+        "pred_espdl_bytes": 80095,
+        "pred_espdl_kb": 78.22,
+        "pico_activaciones_bytes": 21504,
+        "pico_activaciones_kb": 21.0,
+        "pico_en": "Conv /features/features.2/c1/conv/Conv",
+        "macs": 5001216,
+        "macs_m": 5.001,
+        "n_conv_gemm": 10,
+        "n_add": 0,
+        "est_score": 0.0611,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 2.9
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Comp-08",
+      "frontier": "competition",
+      "family": "s2_dws+qarep",
+      "cfg": {
+        "stem": [
+          16,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            28,
+            2,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            80,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            128,
+            2,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Comp-08",
+        "valid": true,
+        "errores": [],
+        "parametros": 63332,
+        "pred_espdl_bytes": 82177,
+        "pred_espdl_kb": 80.25,
+        "pico_activaciones_bytes": 16384,
+        "pico_activaciones_kb": 16.0,
+        "pico_en": "Conv /features/features.6/dw/rbr_reparam/Conv",
+        "macs": 5400832,
+        "macs_m": 5.401,
+        "n_conv_gemm": 12,
+        "n_add": 1,
+        "est_score": 0.0638,
+        "tiers_structural": [
+          "Bronce",
+          "Plata"
+        ],
+        "elapsed_ms": 3.5
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    }
+  ],
+  "oro": [
+    {
+      "name": "NAS-Oro-01",
+      "frontier": "oro",
+      "family": "s1_dws",
+      "cfg": {
+        "stem": [
+          12,
+          1,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "dws",
+            28,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            80,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            128,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Oro-01",
+        "valid": true,
+        "errores": [],
+        "parametros": 34768,
+        "pred_espdl_bytes": 50283,
+        "pred_espdl_kb": 49.1,
+        "pico_activaciones_bytes": 15360,
+        "pico_activaciones_kb": 15.0,
+        "pico_en": "Conv /features/features.0/rbr_reparam/Conv",
+        "macs": 1248768,
+        "macs_m": 1.249,
+        "n_conv_gemm": 10,
+        "n_add": 1,
+        "est_score": 0.0308,
+        "tiers_structural": [
+          "Bronce",
+          "Plata",
+          "Oro"
+        ],
+        "elapsed_ms": 2.9
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Oro-02",
+      "frontier": "oro",
+      "family": "s2_dws",
+      "cfg": {
+        "stem": [
+          24,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "dws",
+            20,
+            1,
+            1,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            96,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            112,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Oro-02",
+        "valid": true,
+        "errores": [],
+        "parametros": 37024,
+        "pred_espdl_bytes": 51917,
+        "pred_espdl_kb": 50.7,
+        "pico_activaciones_bytes": 12288,
+        "pico_activaciones_kb": 12.0,
+        "pico_en": "Conv /features/features.1/dw/rbr_reparam/Conv",
+        "macs": 1320640,
+        "macs_m": 1.321,
+        "n_conv_gemm": 10,
+        "n_add": 0,
+        "est_score": 0.032,
+        "tiers_structural": [
+          "Bronce",
+          "Plata",
+          "Oro"
+        ],
+        "elapsed_ms": 2.8
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Oro-03",
+      "frontier": "oro",
+      "family": "s1_dws+qarep",
+      "cfg": {
+        "stem": [
+          12,
+          1,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            16,
+            2,
+            2,
+            {}
+          ],
+          [
+            "dws",
+            40,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": true
+            }
+          ],
+          [
+            "dws",
+            80,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": 128,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Oro-03",
+        "valid": true,
+        "errores": [],
+        "parametros": 34228,
+        "pred_espdl_bytes": 50596,
+        "pred_espdl_kb": 49.41,
+        "pico_activaciones_bytes": 16384,
+        "pico_activaciones_kb": 16.0,
+        "pico_en": "Conv /features/features.1/rbr_reparam/Conv",
+        "macs": 1773184,
+        "macs_m": 1.773,
+        "n_conv_gemm": 11,
+        "n_add": 1,
+        "est_score": 0.0331,
+        "tiers_structural": [
+          "Bronce",
+          "Plata",
+          "Oro"
+        ],
+        "elapsed_ms": 2.7
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Oro-04",
+      "frontier": "oro",
+      "family": "s2_dws+qarep",
+      "cfg": {
+        "stem": [
+          12,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            28,
+            1,
+            1,
+            {}
+          ],
+          [
+            "dws",
+            64,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            64,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            112,
+            2,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Oro-04",
+        "valid": true,
+        "errores": [],
+        "parametros": 43320,
+        "pred_espdl_bytes": 59548,
+        "pred_espdl_kb": 58.15,
+        "pico_activaciones_bytes": 10240,
+        "pico_activaciones_kb": 10.0,
+        "pico_en": "Conv /features/features.1/rbr_reparam/Conv",
+        "macs": 1414592,
+        "macs_m": 1.415,
+        "n_conv_gemm": 11,
+        "n_add": 0,
+        "est_score": 0.0363,
+        "tiers_structural": [
+          "Bronce",
+          "Plata",
+          "Oro"
+        ],
+        "elapsed_ms": 2.7
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Oro-05",
+      "frontier": "oro",
+      "family": "s2_dws",
+      "cfg": {
+        "stem": [
+          24,
+          2,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "dws",
+            20,
+            1,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            40,
+            1,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            96,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            128,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Oro-05",
+        "valid": true,
+        "errores": [],
+        "parametros": 43336,
+        "pred_espdl_bytes": 60628,
+        "pred_espdl_kb": 59.21,
+        "pico_activaciones_bytes": 15360,
+        "pico_activaciones_kb": 15.0,
+        "pico_en": "Conv /features/features.2/pw/conv/Conv",
+        "macs": 1732096,
+        "macs_m": 1.732,
+        "n_conv_gemm": 12,
+        "n_add": 0,
+        "est_score": 0.0381,
+        "tiers_structural": [
+          "Bronce",
+          "Plata",
+          "Oro"
+        ],
+        "elapsed_ms": 2.9
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    },
+    {
+      "name": "NAS-Oro-06",
+      "frontier": "oro",
+      "family": "s1_dws+qarep",
+      "cfg": {
+        "stem": [
+          12,
+          1,
+          "qarep"
+        ],
+        "stages": [
+          [
+            "qarep",
+            16,
+            1,
+            2,
+            {}
+          ],
+          [
+            "dws",
+            40,
+            1,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            72,
+            1,
+            1,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ],
+          [
+            "dws",
+            128,
+            2,
+            2,
+            {
+              "qa_dw": true,
+              "res": false
+            }
+          ]
+        ],
+        "head": null,
+        "dropout": 0.0
+      },
+      "screen": {
+        "modelo": "NAS-Oro-06",
+        "valid": true,
+        "errores": [],
+        "parametros": 47028,
+        "pred_espdl_bytes": 63349,
+        "pred_espdl_kb": 61.86,
+        "pico_activaciones_bytes": 16384,
+        "pico_activaciones_kb": 16.0,
+        "pico_en": "Conv /features/features.1/rbr_reparam/Conv",
+        "macs": 1482880,
+        "macs_m": 1.483,
+        "n_conv_gemm": 11,
+        "n_add": 0,
+        "est_score": 0.0385,
+        "tiers_structural": [
+          "Bronce",
+          "Plata",
+          "Oro"
+        ],
+        "elapsed_ms": 3.0
+      },
+      "analytical_delta_macs": 0,
+      "analytical_delta_ram": 0
+    }
+  ]
+}
