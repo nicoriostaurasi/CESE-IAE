@@ -5,3 +5,13 @@ timestamp,phase,exp_name,arch,seed,epochs,kd_mode,params,pred_espdl_kb,actual_es
 2026-12-02T10:17:12,P1-dryrun,P1-Oro-A_act-clip4,P1-Oro-A,42,1,logit_std,39052,71.55,71.62,14.0,1.974,0.39,0.39,0.0,0.0456,none,Phase 1 1-epoch CPU dry-run verification; activation ablation (clip4)
 2026-12-02T10:17:51,P1-dryrun,P1-Plata_act-relu,P1-Plata,42,1,logit_std,79620,101.57,102.03,24.0,4.906,0.59,0.59,0.0,0.0733,none,Phase 1 1-epoch CPU dry-run verification; selected act=relu
 2026-12-02T10:18:26,P1-dryrun,P1-Oro-B_act-relu,P1-Oro-B,42,1,logit_std,40180,58.15,58.8,16.0,1.516,1.37,1.37,0.0,0.037,none,Phase 1 1-epoch CPU dry-run verification; selected act=relu
+2026-12-02T14:26:53,P2-NAS-dryrun,NAS-Comp-01_r1_1ep,NAS-Comp-01,42,1,logit_std,45760,60.3,,12.5,2.722,1.0,,,0.0426,"Bronce,Plata","Micro-NAS r1_1ep (competition, s2_bottleneck+dws+qarep)"
+2026-12-02T14:27:21,P2-NAS-dryrun,NAS-Oro-01_r1_1ep,NAS-Oro-01,42,1,logit_std,34768,49.1,,15.0,1.249,1.09,,,0.0308,"Bronce,Plata,Oro","Micro-NAS r1_1ep (oro, s1_dws)"
+2026-12-02T14:27:49,P2-NAS-dryrun,NAS-Comp-01_r2_1ep,NAS-Comp-01,42,1,logit_std,45760,60.3,59.94,12.5,2.722,0.39,1.56,-1.172,0.0424,none,"Micro-NAS r2_1ep (competition, s2_bottleneck+dws+qarep)"
+2026-12-02T14:28:18,P2-NAS-dryrun,NAS-Oro-01_r2_1ep,NAS-Oro-01,42,1,logit_std,34768,49.1,48.89,15.0,1.249,0.78,0.78,0.0,0.0307,none,"Micro-NAS r2_1ep (oro, s1_dws)"
+2026-12-02T14:28:57,P2-KD-dryrun,KD_P1-Plata_logit_std,P1-Plata,42,1,logit_std,79620,101.57,102.03,24.0,4.906,0.78,0.78,0.0,0.0733,none,Track 2 KD benchmark (logit_std from resnet56)
+2026-12-02T14:29:31,P2-KD-dryrun,KD_P1-Plata_dkd,P1-Plata,42,1,dkd,79620,101.57,102.03,24.0,4.906,0.78,1.95,-1.172,0.0733,none,Track 2 KD benchmark (dkd from resnet56)
+2026-12-02T14:29:59,P2-KD-dryrun,KD_P1-Oro-A_logit_std,P1-Oro-A,42,1,logit_std,39052,55.9,56.31,14.0,1.974,1.56,1.56,0.0,0.0375,none,Track 2 Oro KD benchmark (logit_std from resnet56)
+2026-12-02T14:30:28,P2-KD-dryrun,KD_P1-Oro-A_dkd,P1-Oro-A,42,1,dkd,39052,55.9,56.31,14.0,1.974,1.56,1.56,0.0,0.0375,none,Track 2 Oro KD benchmark (dkd from resnet56)
+2026-12-02T14:30:39,P2-KD-dryrun,TAKD_P1-Oro-A_from_KD_P1-Plata_logit_std,P1-Oro-A,42,1,logit_std,39052,55.9,56.31,14.0,1.974,1.56,1.56,0.0,0.0375,none,Track 2 TAKD (KD_P1-Plata_logit_std -> P1-Oro-A)
+2026-12-02T14:31:34,P2-QAT-dryrun,P1-Oro-A_act-relu_qat,P1-Oro-A,42,1,self_kd_qat,39052,55.9,56.45,14.0,1.974,0.78,0.78,0.0,0.0376,none,Phase 2 Track 3 1-epoch CPU CLE+PoT-QAT verification
