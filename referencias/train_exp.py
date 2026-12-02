@@ -85,6 +85,31 @@ def set_deterministic_seed(seed: int) -> None:
         torch.backends.cudnn.benchmark = False
 
 
+def torch_load_safe(path: Path | str, map_location: str | torch.device = "cpu"):
+    """Version-safe torch.load across PyTorch 2.2 through 2.6+ (Colab)."""
+    kwargs: dict = {"map_location": map_location}
+    if "weights_only" in inspect.signature(torch.load).parameters:
+        kwargs["weights_only"] = False
+    return torch.load(path, **kwargs)
+
+
+def make_grad_scaler(use_amp: bool):
+    """Version-safe GradScaler across PyTorch 2.2 and PyTorch 2.4+/Colab."""
+    if hasattr(torch, "amp") and hasattr(torch.amp, "GradScaler"):
+        sig = inspect.signature(torch.amp.GradScaler.__init__)
+        if "device" in sig.parameters:
+            return torch.amp.GradScaler("cuda", enabled=use_amp)
+        return torch.amp.GradScaler(enabled=use_amp)
+    return torch.cuda.amp.GradScaler(enabled=use_amp)
+
+
+def autocast_cuda(enabled: bool):
+    """Version-safe CUDA FP16 autocast context manager."""
+    if hasattr(torch, "amp") and hasattr(torch.amp, "autocast"):
+        return torch.amp.autocast("cuda", dtype=torch.float16, enabled=enabled)
+    return torch.cuda.amp.autocast(dtype=torch.float16, enabled=enabled)
+
+
 def export_onnx_safe(modelo: nn.Module, ruta: Path, opset: int = 13) -> None:
     """Version-safe ONNX export ([1, 3, 32, 32], opset 13, constant folding)."""
     modelo = copy.deepcopy(modelo).eval().cpu()
@@ -111,17 +136,19 @@ def fuse_in_place(module: nn.Module) -> nn.Module:
 
 
 class ModelEMA:
-    """Exponential Moving Average of model weights and buffers."""
+    """Exponential Moving Average of model weights and buffers with step warmup."""
 
     def __init__(self, model: nn.Module, decay: float = 0.999):
         self.ema = copy.deepcopy(model).eval()
         self.decay = decay
+        self.updates = 0
         for p in self.ema.parameters():
             p.requires_grad_(False)
 
     @torch.no_grad()
     def update(self, model: nn.Module) -> None:
-        d = self.decay
+        self.updates += 1
+        d = min(self.decay, (1.0 + self.updates) / (10.0 + self.updates))
         msd = model.state_dict()
         for k, v in self.ema.state_dict().items():
             if v.dtype.is_floating_point:
@@ -198,6 +225,44 @@ def apply_randaugment_lite(x: torch.Tensor, magnitude: float = 0.15) -> torch.Te
     # Brightness shift in [-mag, +mag]
     shift = (torch.rand(n, 1, 1, 1, device=dev) * 2.0 - 1.0) * magnitude
     return x * scale + shift
+
+
+def apply_mixup_cutmix(
+    x: torch.Tensor,
+    y: torch.Tensor,
+    mixup_alpha: float = 0.0,
+    cutmix_alpha: float = 0.0,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, float]:
+    """Applies either Mixup or CutMix to a batch; returns (x_mixed, y_a, y_b, lam)."""
+    use_mixup = mixup_alpha > 0.0
+    use_cutmix = cutmix_alpha > 0.0
+    if not use_mixup and not use_cutmix:
+        return x, y, y, 1.0
+
+    choose_cutmix = use_cutmix and (not use_mixup or random.random() < 0.5)
+    n, _, h, w = x.shape
+    perm = torch.randperm(n, device=x.device)
+    y_b = y[perm]
+
+    if choose_cutmix:
+        lam = float(np.random.beta(cutmix_alpha, cutmix_alpha))
+        cut_rat = math.sqrt(max(0.0, 1.0 - lam))
+        cut_w = int(round(w * cut_rat))
+        cut_h = int(round(h * cut_rat))
+        cx = random.randint(0, w - 1)
+        cy = random.randint(0, h - 1)
+        x1 = max(0, cx - cut_w // 2)
+        y1 = max(0, cy - cut_h // 2)
+        x2 = min(w, cx + cut_w // 2)
+        y2 = min(h, cy + cut_h // 2)
+        x_out = x.clone()
+        x_out[:, :, y1:y2, x1:x2] = x[perm, :, y1:y2, x1:x2]
+        lam = 1.0 - ((x2 - x1) * (y2 - y1) / float(w * h))
+        return x_out, y, y_b, lam
+
+    lam = float(np.random.beta(mixup_alpha, mixup_alpha))
+    x_out = lam * x + (1.0 - lam) * x[perm]
+    return x_out, y, y_b, lam
 
 
 def augment_pipeline(
@@ -285,7 +350,7 @@ def evaluate_fp32(model: nn.Module, x: torch.Tensor, y: torch.Tensor, bs: int = 
     model.eval()
     ok = 0
     for xb, yb in batches(x, y, bs, shuffle=False):
-        with torch.autocast("cuda", dtype=torch.float16, enabled=xb.is_cuda):
+        with autocast_cuda(enabled=xb.is_cuda):
             ok += (model(xb).argmax(1) == yb).sum().item()
     return ok / len(x)
 
@@ -354,7 +419,7 @@ def train_experiment(args: argparse.Namespace) -> dict:
 
     teacher = None
     if args.teacher and args.kd_mode != "none":
-        ck = torch.load(args.teacher, map_location=dev)
+        ck = torch_load_safe(args.teacher, map_location=dev)
         t_arch = ck.get("arch")
         if t_arch:
             teacher, _ = build_model_by_name(t_arch, act_type=ck.get("act", "relu"))
@@ -381,7 +446,7 @@ def train_experiment(args: argparse.Namespace) -> dict:
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda=lr_lambda)
     use_amp = dev == "cuda"
-    scaler = torch.cuda.amp.GradScaler(enabled=use_amp) if hasattr(torch.cuda, "amp") else torch.amp.GradScaler(enabled=use_amp)
+    scaler = make_grad_scaler(use_amp)
 
     hist = []
     best_acc = -1.0
@@ -397,11 +462,20 @@ def train_experiment(args: argparse.Namespace) -> dict:
                 cutout_size=args.cutout,
                 cutout_prob=0.5,
                 randaug_mag=args.randaug,
-            ).to(memory_format=mem_fmt)
+            )
+            xb, ya, yb_mix, lam = apply_mixup_cutmix(
+                xb, yb, mixup_alpha=args.mixup_alpha, cutmix_alpha=args.cutmix_alpha
+            )
+            xb = xb.to(memory_format=mem_fmt)
 
-            with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+            with autocast_cuda(enabled=use_amp):
                 s = modelo(xb)
-                ce_loss = F.cross_entropy(s, yb, label_smoothing=args.label_smoothing)
+                if lam < 1.0:
+                    ce_loss = lam * F.cross_entropy(s, ya, label_smoothing=args.label_smoothing) + (
+                        1.0 - lam
+                    ) * F.cross_entropy(s, yb_mix, label_smoothing=args.label_smoothing)
+                else:
+                    ce_loss = F.cross_entropy(s, ya, label_smoothing=args.label_smoothing)
                 if teacher is not None and args.kd_mode != "none":
                     with torch.no_grad():
                         t = teacher(xb)
@@ -412,9 +486,16 @@ def train_experiment(args: argparse.Namespace) -> dict:
                         kd_loss = kd_logit_standardized_loss(s, t, T=args.T)
                         loss = args.alpha * kd_loss + (1.0 - args.alpha) * ce_loss
                     elif args.kd_mode == "dkd":
-                        kd_loss = kd_dkd_loss(
-                            s, t, yb, alpha_dkd=args.dkd_alpha, beta_dkd=args.dkd_beta, T=args.T
-                        )
+                        if lam < 1.0:
+                            kd_loss = lam * kd_dkd_loss(
+                                s, t, ya, alpha_dkd=args.dkd_alpha, beta_dkd=args.dkd_beta, T=args.T
+                            ) + (1.0 - lam) * kd_dkd_loss(
+                                s, t, yb_mix, alpha_dkd=args.dkd_alpha, beta_dkd=args.dkd_beta, T=args.T
+                            )
+                        else:
+                            kd_loss = kd_dkd_loss(
+                                s, t, ya, alpha_dkd=args.dkd_alpha, beta_dkd=args.dkd_beta, T=args.T
+                            )
                         loss = ce_loss + args.alpha * kd_loss
                     else:
                         raise ValueError(f"Unknown kd_mode: {args.kd_mode}")
@@ -459,6 +540,16 @@ def train_experiment(args: argparse.Namespace) -> dict:
     )
     export_onnx_safe(final_model, onnx_path)
 
+    eval_res = None
+    if getattr(args, "eval_val", False):
+        from eval_val import evaluate_on_val
+
+        eval_res = evaluate_on_val(
+            onnx_path=onnx_path,
+            n_val_eval=getattr(args, "n_val_eval", 4488),
+            device="cpu",
+        )
+
     log_data = {
         "nombre": nombre,
         "modelo": args.modelo,
@@ -466,11 +557,22 @@ def train_experiment(args: argparse.Namespace) -> dict:
         "args": {k: str(v) for k, v in vars(args).items()},
         "screen": screen_res,
         "best_val_fp32": best_acc,
+        "eval_val": eval_res,
         "historia": hist,
     }
     log_path.write_text(json.dumps(log_data, indent=2))
 
     if not args.no_csv:
+        actual_kb = round(eval_res["pesos_bytes"] / 1024.0, 2) if (eval_res and "pesos_bytes" in eval_res) else ""
+        val_fp32 = round(100.0 * eval_res["acc_float"], 2) if (eval_res and "acc_float" in eval_res) else round(100.0 * best_acc, 2)
+        val_int8 = round(100.0 * eval_res["acc_int8"], 2) if (eval_res and "acc_int8" in eval_res) else ""
+        drop_pp = eval_res.get("drop_fp32_int8_pp", "") if eval_res else ""
+        est_score = round(eval_res["score"], 4) if (eval_res and eval_res.get("score") is not None) else screen_res["est_score"]
+        tiers_str = (
+            ",".join(eval_res.get("niveles", [])) or "none"
+            if eval_res is not None
+            else ",".join(screen_res["tiers_structural"]) or "none"
+        )
         log_experiment_row(
             {
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -482,14 +584,14 @@ def train_experiment(args: argparse.Namespace) -> dict:
                 "kd_mode": args.kd_mode if args.teacher else "none",
                 "params": screen_res["parametros"],
                 "pred_espdl_kb": screen_res["pred_espdl_kb"],
-                "actual_espdl_kb": "",
+                "actual_espdl_kb": actual_kb,
                 "peak_ram_kb": screen_res["pico_activaciones_kb"],
                 "macs_m": screen_res["macs_m"],
-                "val_fp32_acc": round(100.0 * best_acc, 2),
-                "val_int8_acc": "",
-                "drop_fp32_int8_pp": "",
-                "est_score": screen_res["est_score"],
-                "tiers_val": ",".join(screen_res["tiers_structural"]),
+                "val_fp32_acc": val_fp32,
+                "val_int8_acc": val_int8,
+                "drop_fp32_int8_pp": drop_pp,
+                "est_score": est_score,
+                "tiers_val": tiers_str,
                 "notes": args.notes,
             }
         )
@@ -500,6 +602,7 @@ def train_experiment(args: argparse.Namespace) -> dict:
         "onnx_path": onnx_path,
         "best_val_fp32": best_acc,
         "screen": screen_res,
+        "eval_val": eval_res,
     }
 
 
@@ -516,6 +619,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--ema-decay", type=float, default=0.999)
     ap.add_argument("--cutout", type=int, default=8)
     ap.add_argument("--randaug", type=float, default=0.15)
+    ap.add_argument("--mixup-alpha", type=float, default=0.0)
+    ap.add_argument("--cutmix-alpha", type=float, default=0.0)
     ap.add_argument("--label-smoothing", type=float, default=0.0)
     ap.add_argument("--teacher", type=Path, default=None)
     ap.add_argument("--kd-mode", default="logit_std", choices=["none", "hinton", "logit_std", "dkd"])
@@ -526,6 +631,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--eval-every", type=int, default=5)
     ap.add_argument("--max-train-samples", type=int, default=None, help="Limit train samples for fast dry-run tests")
+    ap.add_argument("--eval-val", action="store_true", help="Run CPU eval_val.py (esp-ppq int8) after export")
+    ap.add_argument("--n-val-eval", type=int, default=4488, help="Number of val[512:] images when --eval-val is set")
     ap.add_argument("--device", default=None)
     ap.add_argument("--nombre", default=None)
     ap.add_argument("--salidas", type=Path, default=SALIDAS_DIR)
