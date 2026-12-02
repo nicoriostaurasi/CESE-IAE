@@ -13,14 +13,17 @@ test_phase1.py — Phase 1 unit tests verifying:
 from __future__ import annotations
 
 import copy
+import tempfile
 import unittest
+from pathlib import Path
 
+import onnx
 import torch
 
 from arch_blocks import BLUEPRINTS, QARepBlock, build_blueprint
-from evaluar import NIVELES
+from evaluar import NIVELES, ops_no_permitidos, simplificar
 from screen_arch import screen_pytorch_module
-from train_exp import fuse_in_place
+from train_exp import export_onnx_safe, fuse_in_place
 
 
 class TestPhase1Blueprints(unittest.TestCase):
@@ -83,7 +86,7 @@ class TestPhase1Blueprints(unittest.TestCase):
             "P1-Oro-B": ["Bronce", "Plata", "Oro"],
         }
         for name, req_tiers in expected_tiers.items():
-            net, _ = build_blueprint(name, act_type="clip4")
+            net, _ = build_blueprint(name, act_type="relu")
             fuse_in_place(net)
             r = screen_pytorch_module(net, name=name)
             print(
@@ -101,6 +104,32 @@ class TestPhase1Blueprints(unittest.TestCase):
                 self.assertLessEqual(r["pico_activaciones_bytes"], amax, f"{name} exceeds {t} activ_max")
                 self.assertLessEqual(r["macs"], mmax, f"{name} exceeds {t} macs_max")
                 self.assertIn(t, r["tiers_structural"])
+
+    def test_04_clip4_exports_clean_onnx_clip_ops_and_lut_overhead_tracked(self):
+        net_relu, _ = build_blueprint("P1-Oro-A", act_type="relu")
+        net_clip, _ = build_blueprint("P1-Oro-A", act_type="clip4")
+        # Verify screen_pytorch_module automatically fuses unfused QARepBlocks
+        r_relu = screen_pytorch_module(net_relu, name="P1-Oro-A_relu")
+        r_clip = screen_pytorch_module(net_clip, name="P1-Oro-A_clip4")
+        self.assertTrue(r_relu["valid"], f"Auto-fused screen failed: {r_relu['errores']}")
+        self.assertTrue(r_clip["valid"], f"Clip4 screen failed: {r_clip['errores']}")
+        self.assertEqual(r_relu["n_add"], 0, "Fused P1-Oro-A should have 0 Add nodes")
+        self.assertIn("Oro", r_relu["tiers_structural"])
+        # Verify calibrated .espdl predictor captures non-fused Clip LUT overhead (~1.3 KB/op)
+        self.assertGreater(
+            r_clip["pred_espdl_kb"] - r_relu["pred_espdl_kb"],
+            12.0,
+            "espdl predictor must reflect ~1.3 KB/Clip LUT overhead in esp-ppq",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "oro_clip4.onnx"
+            export_onnx_safe(net_clip, p)
+            m = simplificar(onnx.load(str(p)))
+            self.assertEqual(ops_no_permitidos(m), set())
+            op_types = {n.op_type for n in m.graph.node}
+            self.assertIn("Clip", op_types, "Clip4 must export as ONNX Clip ops")
+            self.assertNotIn("Hardtanh", op_types)
 
 
 if __name__ == "__main__":
