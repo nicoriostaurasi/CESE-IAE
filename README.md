@@ -1,78 +1,126 @@
-# TP final de Inteligencia Artificial Embebida
+# TP Final de Inteligencia Artificial Embebida — Compresión de CIFAR-100 para ESP32-S3
 
-Proyecto de la Especialización en Sistemas Embebidos (CESE, FIUBA). El objetivo es comprimir clasificadores de CIFAR-100 para un ESP32-S3 sin PSRAM y acreditar los niveles Bronce, Plata y Oro.
+Proyecto final de la Especialización en Sistemas Embebidos / Inteligencia Artificial Embebida (CESE / CEIA, FIUBA). El objetivo es comprimir un clasificador de CIFAR-100 (`32x32x3`, 100 clases) a partir del baseline `ResNet-56` para ejecutarlo en un microcontrolador **ESP32-S3 sin PSRAM**, acreditando simultáneamente los niveles **Bronce**, **Plata** y **Oro** bajo evaluación oficial `int8` simulada (`esp-ppq`, CPU, `PYTHONHASHSEED=0`) y minimizando el `score` de competencia.
 
-La evaluación oficial usa inferencia int8 simulada en CPU y mide la accuracy top-1, el tamaño del modelo ESP-DL, el pico de activaciones y los MACs por imagen. La entrega se prepara a partir de la ResNet-56, el enunciado y el evaluador provistos por la materia.
+---
 
-## Plan de trabajo
+## 1. Resultados Oficiales en `test` (10 000 imágenes, CPU)
 
-El [plan del TP](workplan-documents/PLAN_TP.md) contiene los umbrales de cada nivel, los pasos de trabajo y los criterios para verificar cada etapa.
+Los tres entregables finales congelados en [`entregables_finales/`](entregables_finales/) acreditan los **tres niveles del TP (calificación 10/10)** y registran un **`score` oficial de competencia de `0.0592`** (`10.55x` menos Flash, `2.40x` menos RAM y `42.27x` menos MACs que `baseline_resnet56`):
 
-## Entorno de trabajo
+| Modelo / Entregable | Arquitectura | Parámetros | `.espdl` (KiB) | Pico RAM (KiB) | MACs (M) | Test FP32 (%) | Test `int8` (%) | Niveles Cumplidos | Compite | Score Oficial |
+|---|---|---:|---:|---:|---:|---:|---:|---|---|---:|
+| `baseline_resnet56` *(ref.)* | ResNet-56 (`n=9`) | 859,492 | 949.00 *(971,760 B)* | 48.0 *(49,152 B)* | 125.75 | 72.06 | 71.83 | Ninguno | No | 1.0000 |
+| **[`bronce.onnx`](entregables_finales/bronce.onnx)** (`EXP-01`) | `conv_s1_maxpool(16) -> 1xQARep(24) -> 3xDWS(80) -> 3xDWS(112)` | 69,452 | **89.92** *(92,080 B)* | **20.0** *(20,480 B)* | **2.97** | 64.18 | **63.60** | **`Bronce`, `Plata`** | **Sí** | **0.0592** |
+| **[`plata.onnx`](entregables_finales/plata.onnx)** (`EXP-01`) | Unificado con `bronce.onnx` (`EXP-01` Step 0) | 69,452 | **89.92** *(92,080 B)* | **20.0** *(20,480 B)* | **2.97** | 64.18 | **63.60** | **`Bronce`, `Plata`** | **Sí** | **0.0592** |
+| **[`oro.onnx`](entregables_finales/oro.onnx)** (`EXP-06a`) | `conv_s1_maxpool_qa(12) -> 1xQARep(28) -> 2xDWS_qa(56) -> 2xDWS_qa(96)` | 35,048 | **50.52** *(51,728 B)* | **15.0** *(15,360 B)* | **1.72** | 58.77 | **58.80** | **`Oro`** | No | **0.0335** |
 
-Necesitás Git y Python con el lanzador de Windows (`py`). Desde la raíz del repo, en PowerShell, prepará el entorno una sola vez. Si ya tenés un entorno activo, ejecutá `deactivate` antes de este bloque.
+### Verificación contra Umbrales Oficiales ([`referencias/reglas.json`](referencias/reglas.json))
 
-~~~powershell
+| Nivel | Requisito `.espdl` | Requisito RAM | Requisito MACs | Requisito `int8` | Resultado Obtenido | Margen |
+|---|---|---|---|---|---|---|
+| **Bronce (Competencia)** | `<= 160.0 KiB` | `<= 32.0 KiB` | `<= 30.00 M` | `>= 63.00%` | `89.92 KiB` / `20.0 KiB` / `2.97 M` / **`63.60%`** | `-70.1 KiB` Flash, `+0.60 pp` acc |
+| **Plata** | `<= 128.0 KiB` | `<= 24.0 KiB` | `<= 8.00 M` | `>= 62.00%` | `89.92 KiB` / `20.0 KiB` / `2.97 M` / **`63.60%`** | `-38.1 KiB` Flash, `-4.0 KiB` RAM, `+1.60 pp` acc |
+| **Oro** | `<= 64.0 KiB` | `<= 16.0 KiB` | `<= 2.00 M` | `>= 52.00%` | `50.52 KiB` / `15.0 KiB` / `1.72 M` / **`58.80%`** | `-13.5 KiB` Flash, `-1.0 KiB` RAM, **`+6.80 pp` acc** |
+
+![Frontera de Pareto Fase 2](figures/pareto_final.png)
+
+---
+
+## 2. Verificación Rápida de los Entregables (`evaluar.py`)
+
+### Linux / macOS (`bash` / `zsh`)
+
+```bash
+cd referencias
+uv sync --locked --python 3.11
+
+PYTHONHASHSEED=0 PYTHONUTF8=1 uv run python evaluar.py ../entregables_finales/bronce.onnx --device cpu --json ../entregables_finales/bronce_official.json
+PYTHONHASHSEED=0 PYTHONUTF8=1 uv run python evaluar.py ../entregables_finales/plata.onnx  --device cpu --json ../entregables_finales/plata_official.json
+PYTHONHASHSEED=0 PYTHONUTF8=1 uv run python evaluar.py ../entregables_finales/oro.onnx    --device cpu --json ../entregables_finales/oro_official.json
+```
+
+### Windows (`PowerShell`)
+
+```powershell
 cd referencias
 py -m pip install uv
 py -m uv sync --locked --python 3.11
-~~~
-
-uv crea `referencias/.venv` e instala las dependencias del profesor con las versiones de `referencias/uv.lock`. Esto incluye PyTorch, torchvision, NumPy, PyArrow, Pillow, tqdm, ONNX, ONNX Script, ONNX Simplifier, ONNX Runtime y esp-ppq.
-
-### Entrar al entorno
-
-En cada terminal nueva, ubicáte en `referencias/`. Si usás **PowerShell**, el equivalente a `source` es:
-
-~~~powershell
 . ./.venv/Scripts/Activate.ps1
-python --version
-~~~
 
-Si usás **Git Bash en Windows**, ejecutá:
-
-~~~bash
-source .venv/Scripts/activate
-python --version
-~~~
-
-Cuando aparece `(tp-cifar100)` o `(.venv)` en la terminal, ya estás dentro del entorno. Ejecutá los scripts con `python`. Para salir, usá `deactivate`. El entorno virtual se llama `.venv`. Un archivo `.env` sólo guarda variables y es opcional para este flujo.
-
-## Ejecutar el baseline
-
-Con el entorno activo en PowerShell y desde `referencias/`:
-
-~~~powershell
 $env:PYTHONHASHSEED = '0'
 $env:PYTHONUTF8 = '1'
-python evaluar.py baseline_resnet56.onnx --rapido
-~~~
+python evaluar.py ../entregables_finales/bronce.onnx --device cpu --json ../entregables_finales/bronce_official.json
+python evaluar.py ../entregables_finales/plata.onnx  --device cpu --json ../entregables_finales/plata_official.json
+python evaluar.py ../entregables_finales/oro.onnx    --device cpu --json ../entregables_finales/oro_official.json
+```
 
-La evaluación rápida debe mostrar 125,75 M MACs y 48 KiB de pico de activaciones. Para medir también el tamaño ESP-DL y la accuracy int8, en la misma terminal:
+*(Nota: la opción `--rapido` verifica en segundos interfaz `[1,3,32,32] -> 100`, lista blanca `OPS_PERMITIDOS`, MACs y pico de RAM sin ejecutar cuantización).*
 
-~~~powershell
-New-Item -ItemType Directory -Path salidas -Force | Out-Null
-python evaluar.py baseline_resnet56.onnx --device cpu --json salidas/baseline.json --espdl salidas/baseline.espdl
-~~~
+---
 
-La primera instalación y la primera evaluación completa necesitan Internet para descargar las dependencias y CIFAR-100.
+## 3. Reproducción Completa del Entrenamiento, Compresión y Exportación (Regla 3)
 
-## Estimar la duración de los experimentos
+Todo el pipeline de entrenamiento, fusión estructural, ecualización entre capas (CLE), entrenamiento consciente de cuantización potencia de dos (PoT-QAT), poda estructurada y validación sin fuga de `test` (`val[:512]` calibración + `val[512:]` evaluación CPU) vive en el paquete [`phase2/`](phase2/):
 
-Desde la raíz del repo en Windows, con la PC libre de otros entrenamientos, usá el Python de .venv directamente. Si ya activaste el entorno, también podés ejecutar los mismos comandos con python.
+```bash
+# 1. Auditoría estática previa (OPS_PERMITIDOS, grupos ESP32-S3, RAM, MACs y predictor OLS de .espdl)
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp ALL-PREFLIGHT
 
-~~~powershell
-# Supervisado: cinco épocas y medición de las etapas de evaluación.
-.\referencias\.venv\Scripts\python.exe medir_entrenamiento.py bronce --epocas-prueba 5 --epocas-objetivo 100 --bs 128 --medir-etapas
+# 2. Campeón unificado Bronce + Plata + Competencia (EXP-01: 250 ep DKD + EMA -> Fuse -> CLE -> 30 ep PoT-QAT)
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-01 --seed 42 --runs-dir runs --ledger experiments_phase2.csv
 
-# Destilación: una época para obtener una primera estimación.
-.\referencias\.venv\Scripts\python.exe medir_entrenamiento.py bronce --epocas-prueba 1 --epocas-objetivo 100 --bs 128 --teacher referencias/baseline_resnet56.pth
-~~~
+# 3. Especialista Oro (EXP-06a: QARep stem + qa_dw + 250 ep Logit-Std KD + EMA -> Fuse -> CLE -> 30 ep PoT-QAT)
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-06a --seed 42 --runs-dir runs --ledger experiments_phase2.csv
 
-Reemplazá `bronce` por `plata` u `oro` y usá el mismo batch size que en la corrida larga. El script usa CPU, registra las características del equipo y guarda cada corrida por separado en `referencias/salidas/*.medicion.json`.
+# 4. Experimentos complementarios de ablación y poda estructurada (EXP-02a, EXP-03, EXP-04, EXP-05)
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-02a --seed 42 --runs-dir runs --ledger experiments_phase2.csv
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-03  --seed 42 --runs-dir runs --ledger experiments_phase2.csv
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-04  --seed 42 --runs-dir runs --ledger experiments_phase2.csv
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-05  --seed 42 --runs-dir runs --ledger experiments_phase2.csv
 
-El tiempo promedio por época incluye las validaciones float periódicas del entrenador. Cinco épocas representan mejor ese ritmo, porque se valida cada cinco épocas y al final. Con `--medir-etapas` se cronometra también el filtro rápido de un ONNX ya exportado y la cuantización con validación float e int8. El total proyectado suma esos tiempos y el costo observado de preparación y exportación. El test oficial queda reservado para la evaluación final.
+# 5. Gráfico de frontera de Pareto y congelado final con evaluación oficial en CPU sobre test
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp PLOT-PARETO --ledger experiments_phase2.csv --runs-dir runs --out figures/pareto_final.png
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp FREEZE-EXP08 --ledger experiments_phase2.csv --runs-dir runs --out entregables_finales --human-approved-gate-b --run-official-test
+```
 
-## Estado
+Los cuadernos ejecutados en Google Colab T4 (`Runtime 2026.07`, Python 3.12) con todos los logs de entrenamiento y validación se encuentran en [`experimentos/`](experimentos/) (`01_optimizacion_phase2_colab.ipynb` a `03_optimizacion_phase2_colab.ipynb`), y la plantilla limpia en [`notebooks/optimizacion_phase2_colab.ipynb`](notebooks/optimizacion_phase2_colab.ipynb).
 
-El proyecto está en la etapa de planificación. El primer hito es verificar el evaluador del profesor y filtrar candidatos por MACs y pico de activaciones antes de entrenar.
+---
+
+## 4. Informe Técnico: Camino de Compresión, Decisiones y Lecciones
+
+### 4.1 Diagnóstico Físico del Baseline y del Evaluador ESP-DL
+1. **Asimetría espacial-paramétrica en CIFAR-100 (`32x32`):** En `baseline_resnet56`, la Etapa 1 (`32x32`) concentra `< 5%` de los parámetros pero provoca la totalidad del pico de RAM (`48.0 KiB = 3 x 32 x 32 x 16` por la rama residual viva) y consume `33.8%` de los MACs. En cambio, la Etapa 3 (`8x8`) concentra `75.3%` de los pesos con apenas `16.0 KiB` de RAM.
+2. **Sensibilidad de la fórmula de competencia y sobrecosto `.espdl`:** En el régimen comprimido (`< 4M` MACs), el término de Flash aporta `~75%` del `score` (`1 KiB` de `.espdl` equivale a `132.5K` MACs). Además, el formato FlatBuffers de ESP-DL agrega `~1.38 KiB` de metadatos por capa `Conv`/`Gemm` y **`~1.21 KiB` por cada nodo `Clip` (`ReLU6`)** al instanciar tablas LUT de 8 bits.
+
+### 4.2 Evolución Experimental (`val[512:]` CPU, cero fuga del `test` oficial)
+
+| Etapa / Experimento | Técnica Evaluada | `.espdl` (KiB) | RAM (KiB) | MACs (M) | `val[512:]` FP32 | `val[512:]` `int8` | Score `val` | Conclusión |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| `bronce_entrega` *(Fase 1)* | ResNet angosta + Hinton KD | 154.20 | 18.0 | 9.67 | — | 63.51 *(test)* | 0.1197 | Acredita Bronce, alto costo en Flash/MACs |
+| `optuna_t010` *(Fase 1)* | `Basic + DWS` con `ReLU6` + DKD | 109.80 | 20.0 | 3.87 | 64.93% | 64.28% | 0.0732 | `ReLU6` penaliza `+17.5 KiB` en LUTs y bloquea CLE |
+| `optuna_t029` *(Fase 1)* | `QARep + DWS` (`stem=24, c1=32`) + DKD | 94.28 | 30.0 | 4.13 | 65.75% | **66.64%** | 0.0661 | Excelente accuracy, pero `30 KiB` RAM excede Plata (`24 KiB`) |
+| **`EXP-01` *(Fase 2)*** | Cirugía de RAM (`stem=16, c1=24`) + CLE + PoT-QAT | **89.92** | **20.0** | **2.97** | 64.39% | **64.04%** | **0.0592** | **Unifica Bronce, Plata y Competencia (`63.60%` en `test`)** |
+| **`EXP-02a` *(Fase 2)*** | Cirugía `ReLU6 -> ReLU` sobre `t010` + CLE + PoT-QAT | 92.31 | 20.0 | 3.87 | 64.50% | **64.37%** | 0.0640 | Ahorra **`17.49 KiB`** de Flash sin perder accuracy (`+0.09 pp`) |
+| `EXP-03` Step 1 *(Fase 2)* | Poda estructurada `DWS` sobre `EXP-01` (`c3: 112->96`) | ~80.0 | 20.0 | 2.84 | 62.52% | 62.34% | 0.0535 | Cae bajo el umbral de seguridad (`64.0%`): `EXP-01` ya está en el codo óptimo |
+| `EXP-04` *(Fase 2)* | Ablación `plata_ancha` (3 bloques Basic) + DKD + PoT-QAT | 120.45 | 18.0 | 5.36 | 61.68% | 61.83% | 0.0848 | SNR `<= 2.85%` (`drop -0.16 pp`): limitado por capacidad FP32 superficial |
+| `EXP-05` Step 0->1 *(Fase 2)* | Poda estructurada interna sobre `bronce` (2 fases) | 154.5 -> 134.1 | 18.0 | 9.67 -> 8.01 | 65.49 -> 63.41% | 65.46 -> 63.32% | 0.1199 -> 0.1025 | Reduce `-20.4 KiB` y `-14.5%` de score, pero el co-diseño `DWS` lo supera por `42.2%` |
+| **`EXP-06a` *(Fase 2)*** | Especialista Oro (`QARep` stem + `qa_dw` + Logit-Std KD) | **50.52** | **15.0** | **1.72** | 58.40% | **59.00%** | **0.0335** | **`58.80%` en `test` (`+6.80 pp` sobre el mínimo de Oro)** |
+
+### 4.3 Qué Funcionó, Qué No y Por Qué
+- **Co-diseño asimétrico + Re-parametrización estructural (`QARepBlock` + `DWS`):** Reducir resolución temprano (`conv_s1_maxpool(16)`) elimina el cuello de botella de RAM en `32x32` (`20.0 KiB <= 24.0 KiB`), mientras que entrenar ramas paralelas `3x3 + 1x1 + Identity` (`QARepBlock`, tanto densas como *depthwise* `qa_dw` en Oro) aumenta la capacidad de optimización y se fusiona algebraicamente (`diff < 1e-5`, verificado en FP64 `< 1e-10`) en una única convolución `3x3` sin sumar un solo byte ni MAC en inferencia.
+- **`ReLU` pura + Cadena completa de CLE + PoT-QAT exacto para ESP32-S3:** Reemplazar `ReLU6` por `ReLU` eliminó las tablas LUT de ESP-DL (`-17.49 KiB` en `EXP-02a`) y habilitó **Cross-Layer Equalization (CLE)** a lo largo de toda la cadena secuencial (`13` pares en `EXP-01`/`EXP-02a`, `9` pares en `EXP-06a`). Combinado con `30` épocas de **PoT-QAT** (escalas simétricas potencia de dos por tensor con redondeo `ROUND_HALF_UP` idéntico a ESP-DL y autodestilación FP32), la caída de cuantización en `test` fue de apenas **`+0.58 pp`** en `bronce`/`plata` y **`-0.03 pp`** en `oro`.
+- **Destilación adaptada a la capacidad del estudiante (`DKD` vs. `Logit-Std KD`) y `wd` diferencial:** `DKD` ($\alpha=0.55, T=2.9, \beta=2.2$) con *weight decay* reducido en filtros *depthwise* (`wd_dw = 6e-6`) maximizó la transferencia desde `baseline_resnet56` hacia modelos medianos (`EXP-01`, `EXP-02a`), mientras que **Logit-Standardized KD** ($\alpha=0.45, T=3.0$) evitó saturar al estudiante ultracompacto de `35K` parámetros en Oro (`EXP-06a`, `58.80%` `int8`).
+- **Límites de la poda post-hoc y de redes residuales superficiales:** La poda estructurada de canales sobre `bronce` (`EXP-05`) demostró reducciones monotónicas reales (`-20.4 KiB`, `-1.66M` MACs), pero partir de convoluciones `3x3` densas deja un piso de parámetros y MACs muy superior al de una topología `QARep + DWS` co-diseñada (`0.1025` vs. `0.0592`). Asimismo, el reporte de error por capa (`--error-report`) en `EXP-04` demostró que `plata_ancha` no fallaba por cuantización (`drop = -0.16 pp`, SNR máximo `2.85%`), sino por falta de profundidad representacional en FP32.
+
+---
+
+## 5. Estructura del Repositorio
+
+- [`entregables_finales/`](entregables_finales/) — Modelos finales entregados (`bronce.onnx`, `plata.onnx`, `oro.onnx`), certificados JSON oficiales de CPU en `test` y comparativa contra entregas parciales ([`comparativa_fase_2_vs_entregas_parciales.md`](entregables_finales/comparativa_fase_2_vs_entregas_parciales.md)).
+- [`figures/pareto_final.png`](figures/pareto_final.png) — Frontera de Pareto (Flash `.espdl` y MACs vs. Accuracy `int8`).
+- [`phase2/`](phase2/) — Código fuente reproducible de Fase 2 (`models.py`, `trainer.py`, `quant_hardening.py`, `pruning.py`, `screen_arch.py`, `eval_val.py`, `ledger.py`, `run_exp.py`, `test_phase2_pipeline.py`).
+- [`experimentos/`](experimentos/) — Notebooks ejecutados con trazas completas de Optuna y Waves 1–3 de Fase 2.
+- [`docs/`](docs/) — Análisis técnico ([`ANALYSIS.md`](docs/ANALYSIS.md)), plan de experimentación ([`EXPERIMENTATION_PLAN.md`](docs/EXPERIMENTATION_PLAN.md)), tablero de optimización ([`OPTIMIZATION_PLAN.md`](docs/OPTIMIZATION_PLAN.md)) y reporte completo de métricas y conclusiones de Fase 2 ([`PHASE2_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE2_RESULTS_AND_CONCLUSIONS.md)).
+- [`referencias/`](referencias/) — Evaluador oficial inmutable (`evaluar.py`), `reglas.json`, `datos.py`, `modelos.py` y `baseline_resnet56`.
