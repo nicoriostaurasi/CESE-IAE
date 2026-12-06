@@ -26,3 +26,4 @@ salidas/
 !.env.example
 
 **/.DS_Store
+/checkpoints
