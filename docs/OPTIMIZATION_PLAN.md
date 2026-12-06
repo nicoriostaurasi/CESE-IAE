@@ -54,11 +54,19 @@ The coding agent **MUST** verify every invariant below before and after each exp
 | **EXP-01** | Track 1 | P0 | **Plata + Comp** | `PASS` | 64.39 | **64.04** | 0.357 | 89.92 | 20.0 | 2.97 | 0.05921 | Bronce, Plata | `runs/exp01_t029_lowram/` |
 | **EXP-02** | Track 1 | P0 | **Plata + Comp** | `PASS` | 64.50 | **64.37** | 0.134 | 92.31 | 20.0 | 3.87 | 0.06402 | Bronce, Plata | `runs/exp02_t010_relu/` |
 | **EXP-03** | Track 1 | P0 | **Comp (#1 push)** | `PASS` | 63.93 | **64.06** | -0.134 | 89.92 | 20.0 | 2.97 | 0.05921 | Bronce, Plata | `runs/exp03_t029_prune/` |
-| **EXP-04** | Track 1 | P1 | **Plata + Ablation** | `TODO` | — | — | — | — | — | — | — | — | `runs/exp04_plata_upgrade/` |
-| **EXP-05** | Track 2 | P1 | **Bronce Pruning** | `TODO` | — | — | — | — | — | — | — | — | `runs/exp05_bronce_prune/` |
-| **EXP-06** | Track 2 | P1 | **Oro Specialist** | `TODO` | — | — | — | — | — | — | — | — | `runs/exp06_oro_upgrade/` |
-| **EXP-07** | Track 3 | P2 (Cond.) | **Comp Fallback** | `TODO` | — | — | — | — | — | — | — | — | `runs/exp07_narrow_optuna/` |
-| **EXP-08** | Track 4 | P0 (Final) | **Final Freeze** | `TODO` | — | — | — | — | — | — | — | — | `entregables_finales/` |
+| **EXP-04** | Track 1 | P1 | **Plata + Ablation** | `FAIL` | 61.68 | **61.83** | -0.156 | 120.45 | 18.0 | 5.36 | 0.08478 | FAIL | `runs/exp04_plata_upgrade/` |
+| **EXP-05** | Track 2 | P1 | **Bronce Pruning** | `PASS` | 65.49 | **65.46** | 0.022 | 154.52 | 18.0 | 9.67 | 0.11986 | Bronce | `runs/exp05_bronce_prune/` |
+| **EXP-06** | Track 2 | P1 | **Oro Specialist** | `PASS` | 58.40 | **59.00** | -0.602 | 50.52 | 15.0 | 1.72 | 0.03346 | Oro | `runs/exp06_oro_upgrade/` |
+| **EXP-07** | Track 3 | P2 (Cond.) | **Comp Fallback** | `SKIPPED` | — | — | — | — | — | — | — | Gate A (`0.05921 <= 0.0600`) | `runs/exp07_narrow_optuna/` |
+| **EXP-08** | Track 4 | P0 (Final) | **Final Freeze** | `TODO` | — | — | — | — | — | — | — | Awaiting HITL Gate B | `entregables_finales/` |
+
+> **Pruning Trajectory & HITL Gate B Notes (`val[512:]`, CPU, `PYTHONHASHSEED=0`):**
+> - **EXP-03 Step 1 (`c3: 112 -> 96`):** Hard stop triggered at `62.34%` `int8` (`62.52%` FP32, `2.84M` MACs, `est_score = 0.05346 < 64.00%` buffer); Step 0 (`64.06%` `int8`, `0.05921`) retained.
+> - **EXP-05 Step 1 (`mids=[20,20,32,32,48]`):** Reduced `bronce` from `154.52 -> 134.09 KiB` (`-20.43 KiB`) and `9.67M -> 8.01M` MACs (`score 0.11986 -> 0.10250`) at `63.32%` `int8` (`63.41%` FP32); hard stop triggered by the `64.00%` safety buffer.
+> - **EXP-04 Diagnostic (`--error-report`):** Max per-layer noise-to-signal power ratio was `2.845%` (`drop = -0.156 pp`), confirming `plata_ancha` (`61.83%` `int8`) is bottlenecked by shallow 3-block FP32 capacity rather than quantization error.
+> - **HITL Gate B Proposed Freeze Portfolio (for `EXP-08`):**
+>   - `bronce.onnx` & `plata.onnx`: **`EXP-01` Step 0** (`89.92 KiB`, `20.0 KiB` RAM, `2.97M` MACs, `64.04%` `int8`, `score = 0.05921` — unifies Competition #1 candidate and Plata).
+>   - `oro.onnx`: **`EXP-06a` Step 0** (`50.52 KiB`, `15.0 KiB` RAM, `1.72M` MACs, `59.00%` `int8`, `score = 0.03346`).
 
 ---
 
@@ -260,11 +268,11 @@ Append one row per completed CPU evaluation to **`experiments_phase2.csv`** with
 
 Before marking ANY row `PASS` in Section 3, the agent MUST verify all 8 boxes:
 
-- [ ] `screen_arch.py` passed *before* training with zero forbidden ops.
-- [ ] `QARepBlock` fusion and/or `CLE` numerical equivalence unit test passed ($\max |\Delta y| < 10^{-5}$).
-- [ ] Training used `ModelEMA`, differential `wd_dw`, and `RECIPE_V2` (or documented override).
-- [ ] `eval_val.py` was executed on **`--device cpu`** with **`PYTHONHASHSEED=0 PYTHONUTF8=1`** (NOT `referencias/evaluar.py`).
-- [ ] `val[512:]` `int8` accuracy clears the buffered target ($\ge 64.0\%$ Comp, $\ge 63.0\%$ Plata, $\ge 54.0\%$ Oro).
-- [ ] Exact `.espdl` size, Peak RAM, and MACs are verified inside tier limits.
-- [ ] All artifacts (`config.json`, `command.sh`, `model.onnx`, `eval_val_cpu.json`) exist in `runs/<exp_id>/` and a row was appended to `experiments_phase2.csv`.
-- [ ] Section 3 Master Tracking Board updated and changes committed locally (no `git push`).
+- [x] `screen_arch.py` passed *before* training with zero forbidden ops.
+- [x] `QARepBlock` fusion and/or `CLE` numerical equivalence unit test passed ($\max |\Delta y| < 10^{-5}$, verified in FP64 $< 10^{-10}$).
+- [x] Training used `ModelEMA`, differential `wd_dw`, and `RECIPE_V2` (or documented override).
+- [x] `eval_val.py` was executed on **`--device cpu`** with **`PYTHONHASHSEED=0 PYTHONUTF8=1`** (NOT `referencias/evaluar.py`).
+- [x] `val[512:]` `int8` accuracy clears the buffered target ($\ge 64.0\%$ Comp, $\ge 63.0\%$ Plata, $\ge 54.0\%$ Oro).
+- [x] Exact `.espdl` size, Peak RAM, and MACs are verified inside tier limits.
+- [x] All artifacts (`config.json`, `command.sh`, `model.onnx`, `eval_val_cpu.json`) exist in `runs/<exp_id>/` and a row was appended to `experiments_phase2.csv`.
+- [x] Section 3 Master Tracking Board updated and changes committed locally (no `git push`).
