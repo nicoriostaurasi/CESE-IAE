@@ -198,6 +198,20 @@ def test_exp04_and_exp05_cle_qat_and_bronce_pruner() -> None:
     print(f"[PASS] test_exp04_and_exp05_cle_qat_and_bronce_pruner (final Bronce step5 espdl~={prev_rep['pred_espdl_kib']} KiB, MACs={prev_rep['macs_m']}M)")
 
 
+def test_cle_double_dtype_fallback() -> None:
+    m_02a = build_model_from_cfg(copy.deepcopy(EXPERIMENT_SPECS["EXP-02a"]["cfg"]))
+    m_02a.eval()
+    fused, _ = fuse_model(m_02a, verify=True, tol=1e-5)
+    fused64 = fused.double()
+
+    _, n_dws, diff_dws = apply_cle_dws(fused64, tol=1e-5)
+    _, n_basic, diff_basic = apply_cle_basic_blocks(fused64, tol=1e-5)
+    _, n_auto, diff_auto = apply_cle_auto(fused64, tol=1e-5)
+    assert n_dws > 0 and n_basic > 0 and n_auto == n_dws + n_basic
+    assert max(diff_dws, diff_basic, diff_auto) < 1e-10
+    print(f"[PASS] test_cle_double_dtype_fallback (diff_auto={diff_auto:.2e})")
+
+
 def test_ledger_gates_and_notebook_integrity() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_p = Path(tmp)
@@ -265,5 +279,6 @@ if __name__ == "__main__":
     test_qarep_stem_qadw_and_ema_warmup()
     test_t029_checkpoint_fuse_cle_and_exp03_pruner()
     test_exp04_and_exp05_cle_qat_and_bronce_pruner()
+    test_cle_double_dtype_fallback()
     test_ledger_gates_and_notebook_integrity()
     print("\nALL PHASE 2 OFFLINE TESTS PASSED!")

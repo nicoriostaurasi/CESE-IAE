@@ -24,9 +24,20 @@ import modelos as ref_modelos
 from phase2.models import BasicBlock, DWSBlock, PrunedBasic
 
 
+def _model_dtype(model: nn.Module) -> torch.dtype:
+    """Returns the dtype of the first parameter or buffer in model, defaulting to float32."""
+    tensor = next(model.parameters(), None)
+    if tensor is None:
+        tensor = next(model.buffers(), None)
+    return tensor.dtype if tensor is not None else torch.float32
+
+
 def _batch_diff(m_before: nn.Module, m_after: nn.Module, x: torch.Tensor) -> float:
+    """Computes max absolute output difference after casting x to each model's dtype."""
     with torch.no_grad():
-        return float((m_before(x) - m_after(x)).abs().max().item())
+        x_before = x.to(dtype=_model_dtype(m_before))
+        x_after = x.to(dtype=_model_dtype(m_after))
+        return float((m_before(x_before) - m_after(x_after)).abs().max().item())
 
 
 def _extract_seq_conv_unit(seq: nn.Module) -> tuple[nn.Conv2d | None, bool]:
@@ -149,15 +160,13 @@ def apply_cle_dws(
         return m, 0, 0.0
 
     _run_cle_pairs_inplace(pairs, n_iters=n_iters)
-    with torch.no_grad():
-        final_diff = float((m(x_probe) - orig(x_probe)).abs().max().item())
+    final_diff = _batch_diff(m, orig, x_probe)
 
     if final_diff >= tol:
         orig64 = copy.deepcopy(orig).double()
         m64 = copy.deepcopy(orig64)
         _run_cle_pairs_inplace(collect_sequential_cle_pairs(m64), n_iters=n_iters)
-        with torch.no_grad():
-            diff64 = float((m64(x_probe.double()) - orig64(x_probe.double())).abs().max().item())
+        diff64 = _batch_diff(m64, orig64, x_probe.double())
         if diff64 >= 1e-10 or final_diff >= max(tol, 1e-4):
             raise AssertionError(
                 f"apply_cle_dws equivalence check failed: fp32_diff={final_diff:.3e}, fp64_diff={diff64:.3e}"
@@ -221,14 +230,12 @@ def apply_cle_basic_blocks(
     if equalized == 0:
         return m, 0, 0.0
 
-    with torch.no_grad():
-        final_diff = float((m(x_probe) - orig(x_probe)).abs().max().item())
+    final_diff = _batch_diff(m, orig, x_probe)
     if final_diff >= tol:
         orig64 = copy.deepcopy(orig).double()
         m64 = copy.deepcopy(orig64)
         _equalize_basic_inplace(m64, intensidad=intensidad)
-        with torch.no_grad():
-            diff64 = float((m64(x_probe.double()) - orig64(x_probe.double())).abs().max().item())
+        diff64 = _batch_diff(m64, orig64, x_probe.double())
         if diff64 >= 1e-10 or final_diff >= max(tol, 1e-4):
             raise AssertionError(
                 f"apply_cle_basic_blocks equivalence check failed: fp32_diff={final_diff:.3e}, fp64_diff={diff64:.3e}"
@@ -246,14 +253,12 @@ def apply_cle_auto(
 
     m1, n_dws, _ = apply_cle_dws(ref_model, tol=tol)
     m2, n_basic, _ = apply_cle_basic_blocks(m1, tol=tol)
-    with torch.no_grad():
-        max_diff = float((m2(x_probe) - ref_model(x_probe)).abs().max().item())
+    max_diff = _batch_diff(m2, ref_model, x_probe)
     if max_diff >= tol:
         ref64 = copy.deepcopy(ref_model).double()
         m64, _, _ = apply_cle_dws(ref64, tol=tol)
         m64, _, _ = apply_cle_basic_blocks(m64, tol=tol)
-        with torch.no_grad():
-            diff64 = float((m64(x_probe.double()) - ref64(x_probe.double())).abs().max().item())
+        diff64 = _batch_diff(m64, ref64, x_probe.double())
         if diff64 >= 1e-10 or max_diff >= max(tol, 1e-4):
             raise AssertionError(
                 f"apply_cle_auto equivalence check failed: fp32_diff={max_diff:.3e}, fp64_diff={diff64:.3e}"
