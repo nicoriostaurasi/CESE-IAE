@@ -1,0 +1,16 @@
+{
+  "modelo": "oro.onnx",
+  "parametros": 35048,
+  "macs": 1720320,
+  "pico_activaciones_bytes": 15360,
+  "pico_en": "Conv /features/features.0/features.0.0/Conv",
+  "pesos_bytes": 51728,
+  "acc_int8": 0.588,
+  "acc_float": 0.5877,
+  "niveles": [
+    "Oro"
+  ],
+  "nivel": "Oro",
+  "compite": false,
+  "score": 0.03345566800753236
+}
