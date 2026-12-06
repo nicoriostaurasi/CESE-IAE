@@ -51,9 +51,9 @@ The coding agent **MUST** verify every invariant below before and after each exp
 
 | Exp ID | Track | Priority | Target Tier(s) | Status | Val FP32 (%) | Val `int8` (%) | Drop (pp) | `.espdl` (KiB) | RAM (KiB) | MACs (M) | Est. Score | Gate Result | Artifact Dir |
 |---|---|---:|---|---|---|---|---:|---:|---:|---:|---:|---|---|
-| **EXP-01** | Track 1 | P0 | **Plata + Comp** | `TODO` | — | — | — | — | — | — | — | — | `runs/exp01_t029_lowram/` |
-| **EXP-02** | Track 1 | P0 | **Plata + Comp** | `TODO` | — | — | — | — | — | — | — | — | `runs/exp02_t010_relu/` |
-| **EXP-03** | Track 1 | P0 | **Comp (#1 push)** | `TODO` | — | — | — | — | — | — | — | — | `runs/exp03_t029_prune/` |
+| **EXP-01** | Track 1 | P0 | **Plata + Comp** | `PASS` | 64.39 | **64.04** | 0.357 | 89.92 | 20.0 | 2.97 | 0.05921 | Bronce, Plata | `runs/exp01_t029_lowram/` |
+| **EXP-02** | Track 1 | P0 | **Plata + Comp** | `PASS` | 64.50 | **64.37** | 0.134 | 92.31 | 20.0 | 3.87 | 0.06402 | Bronce, Plata | `runs/exp02_t010_relu/` |
+| **EXP-03** | Track 1 | P0 | **Comp (#1 push)** | `PASS` | 63.93 | **64.06** | -0.134 | 89.92 | 20.0 | 2.97 | 0.05921 | Bronce, Plata | `runs/exp03_t029_prune/` |
 | **EXP-04** | Track 1 | P1 | **Plata + Ablation** | `TODO` | — | — | — | — | — | — | — | — | `runs/exp04_plata_upgrade/` |
 | **EXP-05** | Track 2 | P1 | **Bronce Pruning** | `TODO` | — | — | — | — | — | — | — | — | `runs/exp05_bronce_prune/` |
 | **EXP-06** | Track 2 | P1 | **Oro Specialist** | `TODO` | — | — | — | — | — | — | — | — | `runs/exp06_oro_upgrade/` |
