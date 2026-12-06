@@ -62,9 +62,13 @@ def test_qarep_stem_qadw_and_ema_warmup() -> None:
 
     torch.manual_seed(7)
     m_qa.train()
+    m_plain.train()
     for _ in range(3):
-        _ = m_qa(torch.randn(8, 3, 32, 32))
+        xb_init = torch.randn(8, 3, 32, 32)
+        _ = m_qa(xb_init)
+        _ = m_plain(xb_init)
     m_qa.eval()
+    m_plain.eval()
 
     fused_qa, fdiff = fuse_model(m_qa, verify=True, tol=1e-5)
     assert fdiff < 1e-5, f"Depthwise QARep fusion diff too high: {fdiff}"
