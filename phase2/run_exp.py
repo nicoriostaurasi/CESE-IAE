@@ -365,17 +365,18 @@ def generate_pareto_plot(ledger_path: Path, runs_dir: Path, out_png: Path) -> Pa
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
 
-    fig, axes = plt.subplots(1, 2, figsize=(15, 5.5))
-    # Reference points (Sec 2 of docs/OPTIMIZATION_PLAN.md)
+    fig, axes = plt.subplots(1, 2, figsize=(15.5, 6.0))
+    # Reference points (Sec 2 of docs/OPTIMIZATION_PLAN.md & official partial baselines)
     refs = [
-        ("t029 Optuna Run 2 (val)", 94.3, 4.13, 66.64, "#d62728", "*"),
-        ("t010 Optuna Run 1 (val)", 109.8, 3.87, 64.28, "#9467bd", "D"),
-        ("bronce_entrega (test)", 154.2, 9.67, 63.51, "#8c564b", "s"),
-        ("plata_entrega (test)", 120.2, 5.36, 62.11, "#7f7f7f", "s"),
+        ("t029 Optuna Run 2 (val)", 94.28, 4.126, 66.64, "#d62728", "*"),
+        ("t010 Optuna Run 1 (val)", 109.80, 3.868, 64.28, "#9467bd", "D"),
+        ("bronce_entrega (test)", 154.22, 9.669, 63.51, "#8c564b", "s"),
+        ("plata_entrega (test)", 120.25, 5.362, 62.11, "#7f7f7f", "s"),
+        ("oro_entrega (test)", 52.47, 0.999, 52.34, "#bcbd22", "s"),
     ]
     for lbl, kib, macs, acc, col, mk in refs:
-        axes[0].scatter([kib], [acc], c=col, marker=mk, s=95, label=lbl, zorder=4)
-        axes[1].scatter([macs], [acc], c=col, marker=mk, s=95, label=lbl, zorder=4)
+        axes[0].scatter([kib], [acc], c=col, marker=mk, s=90, label=lbl, zorder=4)
+        axes[1].scatter([macs], [acc], c=col, marker=mk, s=90, label=lbl, zorder=4)
 
     # Plot Phase 2 rows grouped by exp_id
     by_exp: dict[str, list[dict[str, Any]]] = {}
@@ -390,24 +391,205 @@ def generate_pareto_plot(ledger_path: Path, runs_dir: Path, out_png: Path) -> Pa
         xs_macs = [int(r["macs"]) / 1e6 for r in grp_sorted]
         ys_acc = [float(r["val_int8_acc"]) * 100.0 for r in grp_sorted]
         fmt = "-o" if len(grp_sorted) > 1 else "o"
-        axes[0].plot(xs_kib, ys_acc, fmt, linewidth=2, markersize=6, label=exp_id)
-        axes[1].plot(xs_macs, ys_acc, fmt, linewidth=2, markersize=6, label=exp_id)
+        axes[0].plot(xs_kib, ys_acc, fmt, linewidth=2, markersize=6, label=exp_id, zorder=3)
+        axes[1].plot(xs_macs, ys_acc, fmt, linewidth=2, markersize=6, label=exp_id, zorder=3)
+
+    # Highlight the 3 separated final deliverables explicitly
+    deliverables = [
+        ("EXP-02a", 0, "bronce.onnx (EXP-02a)", "#cd7f32", (12, 14), (12, 14)),
+        ("EXP-01", 0, "plata.onnx (EXP-01, best score)", "#1f77b4", (-35, -26), (-35, -26)),
+        ("EXP-06a", 0, "oro.onnx (EXP-06a)", "#d4a017", (12, 10), (12, 10)),
+    ]
+    for exp_id, step_idx, tag, edge_col, off0, off1 in deliverables:
+        match = [r for r in by_exp.get(exp_id, []) if int(r["step"]) == step_idx]
+        if not match:
+            continue
+        r0 = match[0]
+        x0 = float(r0["espdl_kib"])
+        x1 = int(r0["macs"]) / 1e6
+        y = float(r0["val_int8_acc"]) * 100.0
+        for ax, xval, off in ((axes[0], x0, off0), (axes[1], x1, off1)):
+            ax.scatter(
+                [xval],
+                [y],
+                s=185,
+                facecolors="none",
+                edgecolors=edge_col,
+                linewidths=2.2,
+                zorder=5,
+            )
+            ax.annotate(
+                tag,
+                xy=(xval, y),
+                xytext=off,
+                textcoords="offset points",
+                fontsize=8.0,
+                fontweight="bold",
+                color=edge_col,
+                bbox=dict(boxstyle="round,pad=0.2", fc="white", ec=edge_col, alpha=0.88, lw=0.9),
+                arrowprops=dict(arrowstyle="->", color=edge_col, lw=1.0),
+                zorder=6,
+            )
 
     for ax, xlabel, gates in (
-        (axes[0], "Model Flash Size .espdl (KiB)", [(128.0, 63.0, "#7f7f7f", "Plata <=128 KiB / >=63%"), (64.0, 52.0, "#bcbd22", "Oro <=64 KiB / >=52%")]),
-        (axes[1], "MACs (M)", [(8.0, 63.0, "#7f7f7f", "Plata <=8M / >=63%"), (2.0, 52.0, "#bcbd22", "Oro <=2M / >=52%")]),
+        (
+            axes[0],
+            "Model Flash Size .espdl (KiB)",
+            [
+                (160.0, 63.0, "#8c564b", "Bronce <=160 KiB / >=63%"),
+                (128.0, 62.0, "#7f7f7f", "Plata <=128 KiB / >=62%"),
+                (64.0, 52.0, "#bcbd22", "Oro <=64 KiB / >=52%"),
+            ],
+        ),
+        (
+            axes[1],
+            "MACs (M)",
+            [
+                (8.0, 62.0, "#7f7f7f", "Plata <=8M / >=62%"),
+                (2.0, 52.0, "#bcbd22", "Oro <=2M / >=52%"),
+            ],
+        ),
     ):
-        ax.axhline(64.0, color="#8c564b", linestyle=":", alpha=0.8, label="Val Safety Buffer (64.0%)")
+        ax.axhline(64.0, color="#8c564b", linestyle=":", alpha=0.75, label="Val Safety Buffer (64.0%)")
         for x_lim, y_lim, c, lbl in gates:
-            ax.axvline(x_lim, color=c, linestyle="--", alpha=0.6)
-            ax.axhline(y_lim, color=c, linestyle="--", alpha=0.6, label=lbl)
+            ax.axvline(x_lim, color=c, linestyle="--", alpha=0.55)
+            ax.axhline(y_lim, color=c, linestyle="--", alpha=0.55, label=lbl)
         ax.set_xlabel(xlabel)
         ax.set_ylabel("val[512:] Int8 Accuracy (%)")
         ax.grid(alpha=0.25)
-        ax.legend(fontsize=7.5, loc="lower right")
+        ax.legend(fontsize=7.2, loc="lower right", ncol=2)
 
+    axes[0].set_xlim(44, 165)
+    axes[1].set_xlim(0.4, 10.6)
+    axes[0].set_ylim(51.0, 67.8)
+    axes[1].set_ylim(51.0, 67.8)
     axes[0].set_title("CIFAR-100 Phase 2 Pareto: Flash Size vs Int8 Accuracy")
     axes[1].set_title("CIFAR-100 Phase 2 Pareto: Compute (MACs) vs Int8 Accuracy")
+    plt.tight_layout()
+    tmp = out_png.with_suffix(".tmp.png")
+    fig.savefig(tmp, dpi=150, bbox_inches="tight")
+    tmp.replace(out_png)
+    plt.close(fig)
+    return out_png
+
+
+def generate_parciales_vs_finales_plot(
+    parciales: dict[str, dict[str, Any]],
+    finales: dict[str, dict[str, Any]],
+    out_png: Path,
+) -> Path:
+    """Plot apples-to-apples official test set (10,000 imgs, CPU) Pareto comparison."""
+    import matplotlib.pyplot as plt
+
+    out_png = Path(out_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, axes = plt.subplots(1, 2, figsize=(15.5, 6.2))
+    tiers = [
+        ("bronce", "Bronce", "#b86b2a", (-18, -32), (-22, -32), (16, 16), (16, 16), "bronce.onnx (EXP-02a)"),
+        ("plata", "Plata", "#1f77b4", (-10, -34), (-10, -34), (-135, 16), (-125, 16), "plata.onnx (EXP-01)"),
+        ("oro", "Oro", "#c79200", (12, -6), (12, -8), (14, 10), (14, 10), "oro.onnx (EXP-06a)"),
+    ]
+
+    for key, label, col, p_off0, p_off1, f_off0, f_off1, f_title in tiers:
+        p = parciales[key]
+        f = finales[key]
+        px_kib, fx_kib = p["pesos_bytes"] / 1024.0, f["pesos_bytes"] / 1024.0
+        px_mac, fx_mac = p["macs"] / 1e6, f["macs"] / 1e6
+        py, fy = p["acc_int8"] * 100.0, f["acc_int8"] * 100.0
+
+        for ax, px, fx, p_off, f_off in (
+            (axes[0], px_kib, fx_kib, p_off0, f_off0),
+            (axes[1], px_mac, fx_mac, p_off1, f_off1),
+        ):
+            ax.scatter(
+                [px],
+                [py],
+                marker="s",
+                s=95,
+                facecolors="white",
+                edgecolors=col,
+                linewidths=2.0,
+                label=f"{label} Parcial" if ax is axes[0] else None,
+                zorder=4,
+            )
+            ax.scatter(
+                [fx],
+                [fy],
+                marker="*",
+                s=220,
+                c=col,
+                edgecolors="#222222",
+                linewidths=0.7,
+                label=f"{label} Final" if ax is axes[0] else None,
+                zorder=5,
+            )
+            ax.annotate(
+                "",
+                xy=(fx, fy),
+                xytext=(px, py),
+                arrowprops=dict(arrowstyle="-|>", color=col, lw=1.8, alpha=0.85, shrinkA=6, shrinkB=7),
+                zorder=3,
+            )
+            ax.annotate(
+                f"{label} Parcial\n{py:.2f}% | {p['score']:.4f}",
+                xy=(px, py),
+                xytext=p_off,
+                textcoords="offset points",
+                fontsize=7.6,
+                color="#444444",
+                bbox=dict(boxstyle="round,pad=0.2", fc="white", ec=col, alpha=0.88, ls="--", lw=0.8),
+                arrowprops=dict(arrowstyle="->", color=col, lw=0.8, alpha=0.7),
+                zorder=6,
+            )
+            ax.annotate(
+                f"{f_title}\n{fy:.2f}% | {f['score']:.5f}",
+                xy=(fx, fy),
+                xytext=f_off,
+                textcoords="offset points",
+                fontsize=8.0,
+                fontweight="bold",
+                color=col,
+                bbox=dict(boxstyle="round,pad=0.22", fc="white", ec=col, alpha=0.94, lw=1.2),
+                arrowprops=dict(arrowstyle="->", color=col, lw=1.0),
+                zorder=7,
+            )
+
+    for ax, xlabel, gates in (
+        (
+            axes[0],
+            "Official Flash Size .espdl (KiB)",
+            [
+                (160.0, 63.0, "#b86b2a", "Bronce <=160 KiB / >=63%"),
+                (128.0, 62.0, "#1f77b4", "Plata <=128 KiB / >=62%"),
+                (64.0, 52.0, "#c79200", "Oro <=64 KiB / >=52%"),
+            ],
+        ),
+        (
+            axes[1],
+            "Compute MACs (M)  [Bronce limit = 30.0M]",
+            [
+                (8.0, 62.0, "#1f77b4", "Plata <=8.0M / >=62%"),
+                (2.0, 52.0, "#c79200", "Oro <=2.0M / >=52%"),
+            ],
+        ),
+    ):
+        for x_lim, y_lim, c, lbl in gates:
+            ax.axvline(x_lim, color=c, linestyle="--", alpha=0.55)
+            ax.axhline(y_lim, color=c, linestyle="--", alpha=0.55, label=lbl)
+        if ax is axes[1]:
+            ax.axhline(63.0, color="#b86b2a", linestyle="--", alpha=0.55, label="Bronce <=30.0M / >=63%")
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel("Official Test Int8 Accuracy (%) [10,000 imgs]")
+        ax.grid(alpha=0.25)
+        ax.legend(fontsize=7.3, loc="lower right", ncol=2 if ax is axes[0] else 1)
+
+    axes[0].set_xlim(42, 168)
+    axes[1].set_xlim(0.4, 11.2)
+    axes[0].set_ylim(50.8, 66.2)
+    axes[1].set_ylim(50.8, 66.2)
+    axes[0].set_title("Entregas Parciales vs. Finales: Flash Size vs Test Int8 Acc")
+    axes[1].set_title("Entregas Parciales vs. Finales: MACs vs Test Int8 Acc")
     plt.tight_layout()
     tmp = out_png.with_suffix(".tmp.png")
     fig.savefig(tmp, dpi=150, bbox_inches="tight")
@@ -510,6 +692,7 @@ def main() -> int:
             "EXP-06b",
             "EXP-07",
             "PLOT-PARETO",
+            "PLOT-PARCIALES-VS-FINALES",
             "FREEZE-EXP08",
         ],
     )
@@ -538,6 +721,21 @@ def main() -> int:
         generate_pareto_plot(args.ledger, args.runs_dir, out)
         print(f"Saved Pareto plot to {out}")
         print("\n" + format_tracking_board_markdown(args.ledger))
+        return 0
+
+    if args.exp == "PLOT-PARCIALES-VS-FINALES":
+        out = args.out or (REPO_ROOT / "figures" / "pareto_parciales_vs_finales.png")
+        parciales = {
+            "bronce": json.loads((REPO_ROOT / "runs" / "audit_bronce_comparison" / "bronce_parcial_test.json").read_text(encoding="utf-8")),
+            "plata": json.loads((REPO_ROOT / "runs" / "audit_parciales" / "plata_parcial_test.json").read_text(encoding="utf-8")),
+            "oro": json.loads((REPO_ROOT / "runs" / "audit_parciales" / "oro_parcial_test.json").read_text(encoding="utf-8")),
+        }
+        finales = {
+            t: json.loads((REPO_ROOT / "entregables_finales" / f"{t}_official.json").read_text(encoding="utf-8"))
+            for t in ("bronce", "plata", "oro")
+        }
+        generate_parciales_vs_finales_plot(parciales, finales, out)
+        print(f"Saved Entregas Parciales vs. Finales Pareto plot to {out}")
         return 0
 
     if args.exp == "FREEZE-EXP08":
