@@ -37,9 +37,9 @@ The coding agent **MUST** verify every invariant below before and after each exp
 | Model | Source | Split | FP32 Acc | `int8` Acc | `.espdl` (KiB) | Peak RAM (KiB) | MACs (M) | Score | Tiers Cleared |
 |---|---|---|---:|---:|---:|---:|---:|---:|---|
 | `baseline_resnet56` | Official | `test` | $72.06\%$ | $71.83\%$ | $949.0$ | $48.0$ | $125.75$ | $1.0000$ | Baseline |
-| `bronce_entrega_parcial` | Entrega Parcial | `test` (`val`) | — | $63.51\%$ ($63.17$--$63.81\%$) | $154.2$ | $18.0$ | $9.67$ | $0.1197$ | Bronce (3rd) |
-| `plata_entrega_parcial` | Entrega Parcial | `test` | — | $\approx 62.11\%$ | $\approx 120.2$ | $\le 24.0$ | $5.36$ | $0.0847$ | Plata |
-| `oro_entrega_parcial` | Entrega Parcial | `test` | — | $\ge 52.0\%$ | $\le 64.0$ | $\le 16.0$ | $\le 2.00$ | — | Oro |
+| `bronce_entrega_parcial` | Entrega Parcial | `test` (`val`) | $63.92\%$ | $63.51\%$ ($63.17$--$63.81\%$) | $154.22$ | $18.0$ | $9.67$ | $0.1197$ | Bronce (3rd) |
+| `plata_entrega_parcial` | Entrega Parcial | `test` | $62.33\%$ | $62.11\%$ | $120.25$ | $18.0$ | $5.36$ | $0.0847$ | Plata |
+| `oro_entrega_parcial` | Entrega Parcial | `test` | $53.36\%$ | $52.34\%$ | $52.47$ | $10.0$ | $1.00$ | $0.0316$ | Oro |
 | **`optuna_t010_competition`** | Optuna Run 1 | `val[512:]` (CPU) | $64.93\%$ | $64.28\%$ | $109.8$ | $20.0$ | $3.87$ | $0.0732$ | Bronce + Plata |
 | **`optuna_t029_competition`** | Optuna Run 2 | `val[512:]` (CPU) | $67.38\%$ | **$66.64\%$** | **$94.3$** | $30.0$ | $4.13$ | **$0.0661$** | Bronce (Comp) |
 
@@ -58,23 +58,23 @@ The coding agent **MUST** verify every invariant below before and after each exp
 | **EXP-05** | Track 2 | P1 | **Bronce Pruning** | `PASS` | 65.49 | **65.46** | 0.022 | 154.52 | 18.0 | 9.67 | 0.11986 | Bronce | `runs/exp05_bronce_prune/` |
 | **EXP-06** | Track 2 | P1 | **Oro Specialist** | `PASS` | 58.40 | **59.00** | -0.602 | 50.52 | 15.0 | 1.72 | 0.03346 | Oro | `runs/exp06_oro_upgrade/` |
 | **EXP-07** | Track 3 | P2 (Cond.) | **Comp Fallback** | `SKIPPED` | — | — | — | — | — | — | — | Gate A (`0.05921 <= 0.0600`) | `runs/exp07_narrow_optuna/` |
-| **EXP-08** | Track 4 | P0 (Final) | **Final Freeze** | `PASS` | 64.18 / 58.77* | **63.60 / 58.80*** | 0.580 / -0.030* | 89.92 / 50.52 | 20.0 / 15.0 | 2.97 / 1.72 | **0.05921** | Bronce, Plata, Oro | `entregables_finales/` |
+| **EXP-08** | Track 4 | P0 (Final) | **Final Freeze** | `PASS` | 63.52 / 64.18 / 58.77* | **63.57 / 63.60 / 58.80*** | -0.05 / +0.58 / -0.03* | 92.31 / 89.92 / 50.52 | 20.0 / 20.0 / 15.0 | 3.87 / 2.97 / 1.72 | **0.05921** *(best)* | Bronce, Plata, Oro | `entregables_finales/` |
 
-*\*`EXP-08` cells report official `10,000`-image CPU `test` metrics (`bronce.onnx` & `plata.onnx` / `oro.onnx`) from `referencias/evaluar.py`.*
+*\*`EXP-08` cells report official `10,000`-image CPU `test` metrics (`bronce.onnx` / `plata.onnx` / `oro.onnx`) from `referencias/evaluar.py`.*
 
 ### Official Wave 3 (`EXP-08`) Final Deliverables — CPU `test` Audit (`10,000` images, `PYTHONHASHSEED=0`)
 
 | Deliverable | Source Candidate | Params | `.espdl` (B / KiB) | Peak RAM (B / KiB) | MACs (M) | Test FP32 (%) | Test `int8` (%) | Drop (pp) | Tiers Cleared | `compite` | Official Score |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|
-| **`bronce.onnx`** | `EXP-01` Step 0 | 69,452 | 92,080 (`89.92`) | 20,480 (`20.0`) | 2.975 | 64.18 | **63.60** | +0.58 | `Bronce`, `Plata` | **Yes** | **0.05921** |
-| **`plata.onnx`** | `EXP-01` Step 0 | 69,452 | 92,080 (`89.92`) | 20,480 (`20.0`) | 2.975 | 64.18 | **63.60** | +0.58 | `Bronce`, `Plata` | **Yes** | **0.05921** |
+| **`bronce.onnx`** | `EXP-02a` Step 0 | 67,308 | 94,528 (`92.31`) | 20,480 (`20.0`) | 3.868 | 63.52 | **63.57** | -0.05 | `Bronce`, `Plata` | **Yes** | **0.06402** |
+| **`plata.onnx`** | `EXP-01` Step 0 | 69,452 | 92,080 (`89.92`) | 20,480 (`20.0`) | 2.975 | 64.18 | **63.60** | +0.58 | `Bronce`, `Plata` | **Yes** | **0.05921** *(best)* |
 | **`oro.onnx`** | `EXP-06a` Step 0 | 35,048 | 51,728 (`50.52`) | 15,360 (`15.0`) | 1.720 | 58.77 | **58.80** | -0.03 | `Oro` | No | **0.03346** |
 
 > **Pruning Trajectory & Validation Notes (`val[512:]`, CPU, `PYTHONHASHSEED=0`):**
 > - **EXP-03 Step 1 (`c3: 112 -> 96`):** Hard stop triggered at `62.34%` `int8` (`62.52%` FP32, `2.84M` MACs, `est_score = 0.05346 < 64.00%` buffer); Step 0 (`64.06%` `int8`, `0.05921`) retained.
 > - **EXP-05 Step 1 (`mids=[20,20,32,32,48]`):** Reduced `bronce` from `154.52 -> 134.09 KiB` (`-20.43 KiB`) and `9.67M -> 8.01M` MACs (`score 0.11986 -> 0.10250`) at `63.32%` `int8` (`63.41%` FP32); hard stop triggered by the `64.00%` safety buffer.
 > - **EXP-04 Diagnostic (`--error-report`):** Max per-layer noise-to-signal power ratio was `2.845%` (`drop = -0.156 pp`), confirming `plata_ancha` (`61.83%` `int8`) is bottlenecked by shallow 3-block FP32 capacity rather than quantization error.
-> - **Validation-to-Test Generalization Confirmed:** `EXP-01` generalized from `64.04%` (`val[512:]`) to **`63.60%`** (`test`, `-0.44 pp`), clearing both `Bronce` (`>= 63.0%`) and `Plata` (`>= 62.0%`) with `compite = True` at **`score = 0.05921`** (`-50.5%` vs. Entrega Parcial `bronce` `0.1197`, `-10.4%` vs. Optuna `t029` `0.0661`). `EXP-06a` generalized from `59.00%` (`val[512:]`) to **`58.80%`** (`test`, `-0.20 pp`), clearing `Oro` (`>= 52.0%`) by **`+6.80 pp`**.
+> - **Validation-to-Test Generalization Confirmed:** Three completely separate models (distinct architectures and SHA-256 digests) were frozen: `EXP-02a` (`bronce.onnx`) generalized from `64.37%` (`val[512:]`) to **`63.57%`** (`test`, `-0.80 pp`, **`score = 0.06402`**); `EXP-01` (`plata.onnx`) generalized from `64.04%` (`val[512:]`) to **`63.60%`** (`test`, `-0.44 pp`, **`score = 0.05921`** portfolio best); `EXP-06a` (`oro.onnx`) generalized from `59.00%` (`val[512:]`) to **`58.80%`** (`test`, `-0.20 pp`, clearing `Oro` by **`+6.80 pp`**).
 
 ---
 

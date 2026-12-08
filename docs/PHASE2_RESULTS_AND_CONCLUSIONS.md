@@ -1,6 +1,6 @@
 # Phase 2 Post-Optuna Compression Report: Full Model Metrics, Official Test Audit & Engineering Conclusions
 
-> **Outcome Summary:** All three ESP32-S3 deployment tiers (**Bronce**, **Plata**, and **Oro** — **10/10** assignment score) are accredited on the held-out `10,000`-image CIFAR-100 `test` split under official CPU `esp-ppq` simulation (`PYTHONHASHSEED=0`), achieving a unified **Competition `score = 0.05921`** (`10.55x` Flash reduction, `2.40x` Peak SRAM reduction, and `42.27x` MACs reduction vs. `baseline_resnet56`) and **`58.80%` `int8` accuracy in Oro** (`+6.80 pp` above the `52.00%` requirement).
+> **Outcome Summary:** All three ESP32-S3 deployment tiers (**Bronce**, **Plata**, and **Oro** — **10/10** assignment score) are accredited on the held-out `10,000`-image CIFAR-100 `test` split under official CPU `esp-ppq` simulation (`PYTHONHASHSEED=0`) using **three completely separate, non-overlapping models** (`bronce.onnx` = `EXP-02a`, `plata.onnx` = `EXP-01`, `oro.onnx` = `EXP-06a` — distinct architectures, parameters, MACs, and SHA-256 digests). `plata.onnx` (`EXP-01`) achieves the portfolio-best **Competition `score = 0.05921`** (`10.55x` Flash reduction, `2.40x` Peak SRAM reduction, and `42.27x` MACs reduction vs. `baseline_resnet56`), `bronce.onnx` (`EXP-02a`) achieves **`score = 0.06402`** (`63.57%` `int8`, `-46.5%` score vs. partial Bronce), and **`oro.onnx` (`EXP-06a`) reaches `58.80%` `int8`** (`+6.80 pp` above the `52.00%` requirement).
 
 ---
 
@@ -11,37 +11,45 @@ Evaluated via `referencias/evaluar.py --device cpu` (`PYTHONHASHSEED=0 PYTHONUTF
 | Deliverable | Source Model | Params | `.espdl` Flash (`SHA-256`) | Peak SRAM (Bottleneck Node) | MACs | Test FP32 | Test `int8` | Quant Drop | Tiers Cleared | `compite` | Official Score |
 |---|---|---:|---|---|---:|---:|---:|---:|---|---|---:|
 | `baseline_resnet56` *(ref.)* | ResNet-56 (`n=9`) | 859,492 | `971,760 B` (`949.00 KiB`) | `49,152 B` (`48.0 KiB`) | `125,753,600` (`125.75M`) | 72.06% | 71.83% | +0.23 pp | None | No | `1.00000` |
-| **[`bronce.onnx`](../entregables_finales/bronce.onnx)** | **`EXP-01` Step 0** | 69,452 | **`92,080 B` (`89.92 KiB`)** `9f5b91c7e4d8f0fe…` | **`20,480 B` (`20.0 KiB`)** `MaxPool /features.1` | **`2,974,912` (`2.975M`)** | 64.18% | **63.60%** | +0.58 pp | **`Bronce`, `Plata`** | **Yes** | **`0.05921`** |
-| **[`plata.onnx`](../entregables_finales/plata.onnx)** | **`EXP-01` Step 0** | 69,452 | **`92,080 B` (`89.92 KiB`)** `9f5b91c7e4d8f0fe…` | **`20,480 B` (`20.0 KiB`)** `MaxPool /features.1` | **`2,974,912` (`2.975M`)** | 64.18% | **63.60%** | +0.58 pp | **`Bronce`, `Plata`** | **Yes** | **`0.05921`** |
+| **[`bronce.onnx`](../entregables_finales/bronce.onnx)** | **`EXP-02a` Step 0** (`t010_relu`) | 67,308 | **`94,528 B` (`92.31 KiB`)** `1ef97f60cc4ff49f…` | **`20,480 B` (`20.0 KiB`)** `MaxPool /features.1` | **`3,868,224` (`3.868M`)** | 63.52% | **63.57%** | **-0.05 pp** | **`Bronce`, `Plata`** | **Yes** | **`0.06402`** |
+| **[`plata.onnx`](../entregables_finales/plata.onnx)** | **`EXP-01` Step 0** (`t029_lowram`) | 69,452 | **`92,080 B` (`89.92 KiB`)** `9f5b91c7e4d8f0fe…` | **`20,480 B` (`20.0 KiB`)** `MaxPool /features.1` | **`2,974,912` (`2.975M`)** | 64.18% | **63.60%** | +0.58 pp | **`Bronce`, `Plata`** | **Yes** | **`0.05921`** *(best)* |
 | **[`oro.onnx`](../entregables_finales/oro.onnx)** | **`EXP-06a` Step 0** | 35,048 | **`51,728 B` (`50.52 KiB`)** `7adde053693031ad…` | **`15,360 B` (`15.0 KiB`)** `Conv /features.0.0` | **`1,720,320` (`1.720M`)** | 58.77% | **58.80%** | **-0.03 pp** | **`Oro`** | No | **`0.03346`** |
+
+#### Deliverable Uniqueness & Non-Overlap Verification (`SHA-256`)
+
+| Deliverable | Source Candidate | `.onnx` SHA-256 | `.espdl` SHA-256 (CPU, `PYTHONHASHSEED=0`) |
+|---|---|---|---|
+| `bronce.onnx` | `EXP-02a` (`t010_relu`) | `268c8a32187f8ecdf2c3818f58dea7a4529f646df2dc9db1714cfac4a4b27dd7` | `1ef97f60cc4ff49f0be9ea5285a99667d5b327eec3ebe853f5350f2e5b9c397f` |
+| `plata.onnx` | `EXP-01` (`exp01_t029_lowram`) | `efb97c7256d0079da32cb059966a016aa69fff9bc2e76600b591e33985db1f81` | `9f5b91c7e4d8f0fe5e143476922e45f583159c7423ca451f03cbd4dcaa219e2a` |
+| `oro.onnx` | `EXP-06a` (`exp06_oro_upgrade`) | `3843929ca58c450e2be74b9a32b84e46c7cbb1423ace5a09047e4f26f89c45a4` | `7adde053693031ad74756b07f95dd5a76b8d07f2b95c703471183cc380174e38` |
 
 ### 1.1 Official Tier Margin Verification (`referencias/reglas.json`)
 
-| Tier | `.espdl` Limit vs. Actual | Peak SRAM Limit vs. Actual | MACs Limit vs. Actual | `int8` Min vs. Actual | Compression vs. Baseline (Flash / RAM / MACs) |
+| Tier (Assigned Deliverable) | `.espdl` Limit vs. Actual | Peak SRAM Limit vs. Actual | MACs Limit vs. Actual | `int8` Min vs. Actual | Compression vs. Baseline (Flash / RAM / MACs) |
 |---|---|---|---|---|---|
-| **Bronce (Comp.)** | `160.0 KiB` -> **`89.92 KiB`** (`-43.8%`) | `32.0 KiB` -> **`20.0 KiB`** (`-37.5%`) | `30.00M` -> **`2.975M`** (`-90.1%`) | `63.00%` -> **`63.60%`** (`+0.60 pp`) | **`10.55x` / `2.40x` / `42.27x`** |
-| **Plata** | `128.0 KiB` -> **`89.92 KiB`** (`-29.8%`) | `24.0 KiB` -> **`20.0 KiB`** (`-16.7%`) | `8.00M` -> **`2.975M`** (`-62.8%`) | `62.00%` -> **`63.60%`** (`+1.60 pp`) | **`10.55x` / `2.40x` / `42.27x`** |
-| **Oro** | `64.0 KiB` -> **`50.52 KiB`** (`-21.1%`) | `16.0 KiB` -> **`15.0 KiB`** (`-6.3%`) | `2.00M` -> **`1.720M`** (`-14.0%`) | `52.00%` -> **`58.80%`** (`+6.80 pp`) | **`18.79x` / `3.20x` / `73.10x`** |
+| **Bronce** (`bronce.onnx`, `EXP-02a`) | `160.0 KiB` -> **`92.31 KiB`** (`-42.3%`) | `32.0 KiB` -> **`20.0 KiB`** (`-37.5%`) | `30.00M` -> **`3.868M`** (`-87.1%`) | `63.00%` -> **`63.57%`** (`+0.57 pp`) | **`10.28x` / `2.40x` / `32.51x`** |
+| **Plata / Comp. Best** (`plata.onnx`, `EXP-01`) | `128.0 KiB` -> **`89.92 KiB`** (`-29.8%`) | `24.0 KiB` -> **`20.0 KiB`** (`-16.7%`) | `8.00M` -> **`2.975M`** (`-62.8%`) | `62.00%` -> **`63.60%`** (`+1.60 pp`, `+0.60 pp` over 63% comp.) | **`10.55x` / `2.40x` / `42.27x`** |
+| **Oro** (`oro.onnx`, `EXP-06a`) | `64.0 KiB` -> **`50.52 KiB`** (`-21.1%`) | `16.0 KiB` -> **`15.0 KiB`** (`-6.3%`) | `2.00M` -> **`1.720M`** (`-14.0%`) | `52.00%` -> **`58.80%`** (`+6.80 pp`) | **`18.79x` / `3.20x` / `73.10x`** |
 
 ### 1.2 Apples-to-Apples Official `test` Comparison: Entrega Parcial vs. Phase 2 Final
 
 | Tier | Metric | Entrega Parcial (`test`) | Phase 2 Final (`test`) | Absolute / Relative Delta | Verdict |
 |---|---|---|---|---|---|
-| **Bronce / Comp.** | Model & Recipe | `bronce_entrega_parcial` (200ep Hinton KD, PTQ) | **`bronce.onnx`** (`EXP-01`: `QARep+DWS`, DKD+CLE+PoT-QAT) | Co-designed topology + full QAT | — |
-| | Test `int8` | 63.51% | **63.60%** (64.18% FP32) | **`+0.09 pp`** | Improved |
-| | `.espdl` Flash | 154.20 KiB | **89.92 KiB** | **`-64.28 KiB` (`-41.7%`)** | **Massive gain** |
+| **Bronce** | Model & Recipe | `bronce_kd_200_remoto` (200ep Hinton KD `T=4`, PTQ) | **`bronce.onnx`** (`EXP-02a`: `Basic+DWS`, pure `ReLU`, DKD+CLE+PoT-QAT) | Topology + `ReLU` + CLE + PoT-QAT | — |
+| | Test `int8` | 63.51% (63.92% FP32) | **63.57%** (63.52% FP32, `-0.05 pp` drop) | **`+0.06 pp`** | Improved |
+| | `.espdl` Flash | 154.22 KiB | **92.31 KiB** | **`-61.91 KiB` (`-40.1%`)** | **Massive gain** |
 | | Peak SRAM | 18.0 KiB | 20.0 KiB (`<= 32.0 KiB`) | `+2.0 KiB` (`+11.1%`) | Minor trade-off |
-| | MACs | 9.67M | **2.975M** | **`-6.695M` (`-69.2%`)** | **Massive gain** |
-| | Official Score | `0.1197` (3rd place) | **`0.05921`** | **`-0.06049` (`-50.5%`, `2.02x` better)** | **Decisive win** |
-| **Plata** | Model & Recipe | `plata_entrega_parcial` (`plata_ancha`, KD+FT+CLE) | **`plata.onnx`** (`EXP-01`, unified with Bronce) | Unified & now **`compite = True`** | — |
-| | Test `int8` | ~62.11% *(did not compete)* | **63.60%** *(competes)* | **`+1.49 pp`** | **Strong gain** |
-| | `.espdl` Flash | ~120.20 KiB | **89.92 KiB** | **`-30.28 KiB` (`-25.2%`)** | Improved |
+| | MACs | 9.669M | **3.868M** | **`-5.801M` (`-60.0%`)** | **Massive gain** |
+| | Official Score | `0.11970` (3rd place) | **`0.06402`** | **`-0.05568` (`-46.5%`, `1.87x` better)** | **Decisive win** |
+| **Plata (Comp. Best)** | Model & Recipe | `plata_ancha` (200ep KD `T=2` + 20ep FT + 3-blk CLE) | **`plata.onnx`** (`EXP-01`: `QARep+DWS`, DKD+CLE+PoT-QAT) | Separate model; **`compite = True`** | — |
+| | Test `int8` | 62.11% *(62.33% FP32, did not compete)* | **63.60%** *(64.18% FP32, competes)* | **`+1.49 pp`** | **Strong gain** |
+| | `.espdl` Flash | 120.25 KiB | **89.92 KiB** | **`-30.33 KiB` (`-25.2%`)** | Improved |
 | | Peak SRAM | 18.0 KiB (`<= 24.0 KiB`) | 20.0 KiB (`<= 24.0 KiB`) | `+2.0 KiB` | Minor trade-off |
-| | MACs | 5.36M | **2.975M** | **`-2.385M` (`-44.5%`)** | Improved |
-| | Official Score | `0.0847` | **`0.05921`** | **`-0.02549` (`-30.1%`)** | **Strong gain** |
-| **Oro** | Model & Recipe | `oro_entrega_parcial` (100ep CE, no KD/QAT) | **`oro.onnx`** (`EXP-06a`: `QARep+qa_dw`, Logit-Std KD+CLE+PoT-QAT) | Re-parameterization + KD + QAT | — |
-| | Test `int8` | `>= 52.0%` *(exact decimal unlogged)* | **58.80%** (58.77% FP32, `-0.03 pp` drop) | **`+6.80 pp` above Oro floor** | **Very strong gain** |
-| | `.espdl` / RAM / MACs | `<= 64 KiB` / `<= 16 KiB` / `<= 2.0M` | **`50.52 KiB`** / **`15.0 KiB`** / **`1.720M`** | `13.48 KiB` / `1.0 KiB` / `0.28M` margins | All well below limits |
+| | MACs | 5.362M | **2.975M** | **`-2.387M` (`-44.5%`)** | Improved |
+| | Official Score | `0.08468` | **`0.05921`** *(portfolio best)* | **`-0.02547` (`-30.1%`, `1.43x` better)** | **Strong gain** |
+| **Oro** | Model & Recipe | `oro_supervisado_100_local` (100ep CE, no KD/QAT) | **`oro.onnx`** (`EXP-06a`: `QARep+qa_dw`, Logit-Std KD+CLE+PoT-QAT) | Re-parameterization + KD + QAT | — |
+| | Test `int8` | 52.34% (53.36% FP32, `+1.02 pp` drop) | **58.80%** (58.77% FP32, `-0.03 pp` drop) | **`+6.46 pp` (`+6.80 pp` above Oro floor)** | **Very strong gain** |
+| | `.espdl` / RAM / MACs | `52.47 KiB` / `10.0 KiB` / `0.999M` | **`50.52 KiB`** / **`15.0 KiB`** / **`1.720M`** | `-1.95 KiB` Flash; `1.0 KiB` / `0.28M` margins | All well below limits |
 
 ---
 
@@ -89,14 +97,14 @@ All 8 trained and quantized models obtained during Phase 2 (`git_sha = 85363f8`,
 
 ### 2.3 Detailed Model-by-Model Breakdown & Diagnostics
 
-#### A. `EXP-01` (`exp01_t029_lowram`) — Unified Competition & Plata Champion
+#### A. `EXP-01` (`exp01_t029_lowram`) — `plata.onnx` & Portfolio Competition Champion
 - **Surgical Design:** Derived from Optuna Run 2 winner `t029` (`66.64%` val `int8`, `94.28 KiB`, `30.0 KiB` RAM, `4.13M` MACs, `score 0.0661`) by shrinking only `stem_c: 24 -> 16` and `c1: 32 -> 24` while preserving all six deep `DWS` blocks (`3x DWS(80)` + `3x DWS(112)`), `1x QARepBlock(24)` in Stage 1, pure `ReLU`, and `head = None`.
 - **Training & Hardening:** `RECIPE_V2` (`250` epochs, SGD `lr=0.20`, Nesterov `0.9`, 5-epoch warmup + cosine `eta_min=1e-5`, differential `wd=3e-4` dense / `wd_dw=6e-6` depthwise / `0` BN+bias, `Cutout(8)`, mild `RandAugment(0.25)`, `ModelEMA(0.999)`, `DKD` $\alpha=0.55, T=2.9, \beta=2.2$), followed by `QARepBlock.fuse()`, `13`-pair full-chain CLE, and `30` epochs of ESP32-S3 `ROUND_HALF_UP` PoT-QAT (`lr=1e-3 -> 1e-5`, FP32 self-distillation).
-- **Impact:** Cut Peak SRAM by **`-10.0 KiB`** (`30.0 -> 20.0 KiB`, clearing Plata's `24.0 KiB` gate), reduced `.espdl` by `-4.36 KiB` (`94.28 -> 89.92 KiB`), cut MACs by `-27.9%` (`4.13M -> 2.975M`), and improved competition score by **`-10.4%`** (`0.0661 -> 0.05921`), generalizing to **`63.60%` official CPU `test` `int8`**.
+- **Impact:** Cut Peak SRAM by **`-10.0 KiB`** (`30.0 -> 20.0 KiB`, clearing Plata's `24.0 KiB` gate), reduced `.espdl` by `-4.36 KiB` (`94.28 -> 89.92 KiB`), cut MACs by `-27.9%` (`4.13M -> 2.975M`), and improved competition score by **`-10.4%`** (`0.0661 -> 0.05921`), generalizing to **`63.60%` official CPU `test` `int8`** (`plata.onnx`, also holding the lowest competition score in the portfolio).
 
-#### B. `EXP-02a` (`exp02_t010_relu`) — Pure-ReLU LUT Elimination Proof
+#### B. `EXP-02a` (`exp02_t010_relu`) — `bronce.onnx` Deliverable & Pure-ReLU LUT Elimination Proof
 - **Surgical Design:** Kept the exact Optuna Run 1 `t010` topology (`conv_s1_maxpool(16) -> 1x Basic(24) -> 3x DWS(48) -> 3x DWS(112) -> head(80)`), changing only `relu6 -> relu` and applying `13`-pair CLE (`12` sequential `Conv/DWS` pairs + `1` intra-block `BasicBlock` pair) + `30`-epoch PoT-QAT.
-- **Impact:** Eliminating `16` `Clip` (`ReLU6`) 8-bit lookup tables in ESP-DL slashed `.espdl` Flash footprint from **`109.80 KiB` down to `92.31 KiB` (`-17.49 KiB`, `-15.9%`)** at identical MACs (`3.87M`) and RAM (`20.0 KiB`), while *increasing* `val[512:]` `int8` accuracy from `64.28%` to **`64.37%`** and cutting score from `0.0732` to **`0.06402`**.
+- **Impact:** Eliminating `16` `Clip` (`ReLU6`) 8-bit lookup tables in ESP-DL slashed `.espdl` Flash footprint from **`109.80 KiB` down to `92.31 KiB` (`-17.49 KiB`, `-15.9%`)** at identical MACs (`3.868M`) and RAM (`20.0 KiB`), while *increasing* `val[512:]` `int8` accuracy from `64.28%` to **`64.37%`** and cutting score from `0.0732` to **`0.06402`** (`63.57%` official CPU `test` `int8`, `-46.5%` score vs. `bronce_entrega_parcial`, promoted to `bronce.onnx` as a completely distinct model from `plata.onnx`).
 
 #### C. `EXP-03` (`exp03_t029_prune`) — Iterative `DWS` Channel Pruning Curve
 - **Protocol:** Started from `EXP-01` `best_fp32.pth`. Step 0 re-verified the unpruned base with `25`-epoch PoT-QAT (`64.06%` `val` `int8`, `score = 0.05921`). Step 1 pruned `16` channels from Stage 3 (`c3: 112 -> 96` across all three `DWS` blocks and `fc` input columns via post-BN $|\gamma|$ salience), cutting parameters by `-14.3%` (`69,452 -> 59,548`) and `.espdl` by **`-9.90 KiB`** (`89.92 -> 80.02 KiB`, `score = 0.05346`), followed by `35` epochs DKD recovery (`64.80%` pre-QAT EMA FP32) + `13`-pair CLE + `25` epochs PoT-QAT.
@@ -133,12 +141,15 @@ All 8 trained and quantized models obtained during Phase 2 (`git_sha = 85363f8`,
 
 ## 3. Pareto Frontier & Validation-to-Test Generalization
 
-![Phase 2 Unified Pareto Frontier](../figures/pareto_final.png)
+![Phase 2 Pareto Frontier](../figures/pareto_final.png)
+
+![Entregas Parciales vs. Entregas Finales Official Test Pareto](../figures/pareto_parciales_vs_finales.png)
 
 | Candidate | `val[512:]` `int8` (`4,488` imgs) | Official `test` `int8` (`10,000` imgs) | `val -> test` Drift | Safety Buffer Assessment |
 |---|---:|---:|---:|---|
 | `baseline_resnet56` *(FP32 ref.)* | 72.91% | 72.06% | `-0.85 pp` | Motivates `+1.0 pp` `val[512:]` buffer |
-| **`EXP-01` (`bronce.onnx` / `plata.onnx`)** | **64.04%** | **63.60%** | **`-0.44 pp`** | Buffer (`>= 64.0%`) kept `test` `+0.60 pp` above `63.0%` Bronce & `+1.60 pp` above `62.0%` Plata |
+| **`EXP-02a` (`bronce.onnx`)** | **64.37%** | **63.57%** | **`-0.80 pp`** | Buffer (`>= 64.0%`) kept `test` `+0.57 pp` above `63.0%` Bronce gate |
+| **`EXP-01` (`plata.onnx`)** | **64.04%** | **63.60%** | **`-0.44 pp`** | Buffer (`>= 64.0%`) kept `test` `+1.60 pp` above `62.0%` Plata & `+0.60 pp` above `63.0%` comp. gate |
 | **`EXP-06a` (`oro.onnx`)** | **59.00%** | **58.80%** | **`-0.20 pp`** | Cleared `52.0%` Oro floor by **`+6.80 pp`** |
 
 ### 3.1 Progressive Multi-Phase Trajectory (`Entrega Parcial -> Optuna -> Phase 2`, `val[512:]` CPU)
@@ -165,19 +176,26 @@ All 8 trained and quantized models obtained during Phase 2 (`git_sha = 85363f8`,
    - Matching ESP32-S3's exact per-tensor power-of-two scale grid and half-up rounding during `20`--`30` epochs of QAT with FP32 logit-standardized self-distillation held quantization drop between **`-0.60 pp` and `+0.36 pp`** across all 8 Phase 2 models (`+0.58 pp` and `-0.03 pp` on official `10,000`-image `test`).
 5. **Capacity-Matched Knowledge Distillation Is Essential Across Scales:**
    - Decoupled KD (`DKD`, $\alpha=0.55, T=2.9, \beta=2.2$) with reduced depthwise weight decay (`wd_dw = 6e-6`) excelled on `67K`--`131K`-parameter models (`EXP-01`, `EXP-02a`, `EXP-05` Step 0 at `65.46%` `int8`), while Logit-Standardized KD ($\alpha=0.45, T=3.0$) prevented teacher logit magnitude mismatch on the `35K`-parameter Oro model (`EXP-06a`, `58.80%` test `int8`).
-6. **SRAM Trade-Off & Honorable Mentions Assessment:**
-   - Unifying `Bronce` and `Plata` via `EXP-01` (`conv_s1_maxpool(16)`) raised Peak SRAM slightly from `18.0 KiB` (`bronce_entrega_parcial` / `plata_ancha`) to **`20.0 KiB`** (`MaxPool /features.1`), which has **zero impact** on tier accreditation (`<= 32 KiB` Bronce, `<= 24 KiB` Plata) or competition score (`0.05921`), representing only a `2.0 KiB` trade-off for the non-scored *lowest Peak RAM in Plata* honorable mention while positioning `oro.onnx` (**`58.80%` `test` `int8`**) strongly for the *highest accuracy in Oro* honorable mention.
+6. **Non-Overlapping Portfolio & SRAM Trade-Off Assessment:**
+   - Assigning `EXP-02a` (`92.31 KiB`, `3.868M` MACs, `score = 0.06402`, `63.57%` `test`) to `bronce.onnx`, `EXP-01` (`89.92 KiB`, `2.975M` MACs, `score = 0.05921`, `63.60%` `test`) to `plata.onnx`, and `EXP-06a` (`50.52 KiB`, `1.720M` MACs, `58.80%` `test`) to `oro.onnx` ensures three **strictly distinct models** (zero architectural or SHA-256 overlap) while preserving `score = 0.05921` as the portfolio's competing minimum score. Peak SRAM in Bronce/Plata rose slightly (`18.0 -> 20.0 KiB` at `MaxPool /features.1`), well within `<= 32 KiB` and `<= 24 KiB`, while positioning `oro.onnx` (**`58.80%` `test` `int8`**) strongly for the *highest accuracy in Oro* honorable mention.
 
 ---
 
 ## 5. Reproducibility Reference
 
 ```bash
+# Independent Rule 3 training, fusion, CLE, PoT-QAT & ONNX export for each deliverable
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-02a --seed 42 --runs-dir runs --ledger experiments_phase2.csv  # -> bronce.onnx
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-01  --seed 42 --runs-dir runs --ledger experiments_phase2.csv  # -> plata.onnx
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-06a --seed 42 --runs-dir runs --ledger experiments_phase2.csv  # -> oro.onnx
+
 # Official CPU test evaluation of frozen deliverables (deterministic byte-for-byte .espdl)
 PYTHONHASHSEED=0 PYTHONUTF8=1 uv run --directory referencias python evaluar.py ../entregables_finales/bronce.onnx --device cpu --json ../entregables_finales/bronce_official.json
 PYTHONHASHSEED=0 PYTHONUTF8=1 uv run --directory referencias python evaluar.py ../entregables_finales/plata.onnx  --device cpu --json ../entregables_finales/plata_official.json
 PYTHONHASHSEED=0 PYTHONUTF8=1 uv run --directory referencias python evaluar.py ../entregables_finales/oro.onnx    --device cpu --json ../entregables_finales/oro_official.json
 
-# Offline Phase 2 architecture, fusion, CLE, pruning & notebook verification suite
+# Pareto comparison plots & offline Phase 2 verification suite
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp PLOT-PARETO --ledger experiments_phase2.csv --runs-dir runs --out figures/pareto_final.png
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp PLOT-PARCIALES-VS-FINALES --out figures/pareto_parciales_vs_finales.png
 PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.test_phase2_pipeline
 ```

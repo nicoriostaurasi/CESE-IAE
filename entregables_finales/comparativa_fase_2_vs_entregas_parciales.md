@@ -1,32 +1,34 @@
 # Comparativa de Resultados: Fase 2 vs. Entregas Parciales (y Optuna)
 
-> **Veredicto Ejecutivo:** **Sí, se lograron mejoras sustanciales y verificables en las tres categorías (`Bronce`, `Plata` y `Oro`)** sobre el conjunto oficial de `test` ($10,000$ imágenes, CPU `esp-ppq`, `PYTHONHASHSEED=0`). El puntaje de competencia se redujo en un **$50.5\%$** respecto a la entrega parcial de Bronce ($0.1197 \to \mathbf{0.05921}$) y en un **$30.1\%$** respecto a Plata ($0.0847 \to \mathbf{0.05921}$), logrando unificar **Bronce y Plata** en un único modelo (`EXP-01`), mientras que **Oro** (`EXP-06a`) alcanzó un sólido **$58.80\%$ `int8`** en `test` ($+6.80\text{ pp}$ por encima del piso exigido de $52.00\%$).
+> **Veredicto Ejecutivo:** **Sí, se lograron mejoras sustanciales y verificables en las tres categorías (`Bronce`, `Plata` y `Oro`)** sobre el conjunto oficial de `test` ($10,000$ imágenes, CPU `esp-ppq`, `PYTHONHASHSEED=0`), con **tres modelos completamente separados y sin superposición** (`bronce.onnx` = `EXP-02a`, `plata.onnx` = `EXP-01`, `oro.onnx` = `EXP-06a`). En `bronce.onnx` el score bajó un **$46.5\%$** frente a la entrega parcial de Bronce ($0.11970 \to \mathbf{0.06402}$), en `plata.onnx` bajó un **$30.1\%$** frente a Plata parcial ($0.08468 \to \mathbf{0.05921}$, mejor puntaje de competencia del portafolio, con $+1.49\text{ pp}$ de accuracy), y en `oro.onnx` (`EXP-06a`) subió **$+6.46\text{ pp}$** hasta **$58.80\%$ `int8`** ($+6.80\text{ pp}$ sobre el piso de $52.00\%$).
 
 ---
 
 ## 1. Comparativa Directa de Entregables Finales (Evaluación Oficial en `test`)
 
-Esta tabla compara **peras con peras** (ambos evaluados sobre el split oficial `test` de $10,000$ imágenes en CPU):
+Esta tabla compara **peras con peras** (todos evaluados sobre el split oficial `test` de $10,000$ imágenes en CPU):
 
-| Categoría (Límites) | Métrica | Entrega Parcial | Fase 2 Final (`entregables_finales/`) | Variación Absoluta / Relativa | ¿Mejora? |
+![Comparativa Pareto: Entregas Parciales vs. Entregas Finales](../figures/pareto_parciales_vs_finales.png)
+
+| Categoría (Límites) | Métrica | Entrega Parcial (`test`) | Fase 2 Final (`entregables_finales/`) | Variación Absoluta / Relativa | ¿Mejora? |
 | :--- | :--- | :--- | :--- | :--- | :---: |
-| **Bronce / Competición** ($\le 160\text{ KiB}$, $\le 32\text{ KiB}$ RAM, $\le 30\text{ M}$ MACs, $\ge 63\%$) | **Modelo** | `bronce_entrega_parcial` (200 ep Hinton KD `T=4`, PTQ) | **`bronce.onnx`** (`EXP-01`: `QARep + DWS`, `ReLU`, DKD + CLE + PoT-QAT) | Cambio de arquitectura + receta completa | — |
-| | **Test `int8`** | $63.51\%$ | **$63.60\%$** ($64.18\%$ FP32) | **$+0.09\text{ pp}$** | **Sí** |
-| | **Flash `.espdl`** | $154.20\text{ KiB}$ | **$89.92\text{ KiB}$** | **$-64.28\text{ KiB}$ ($-41.7\%$)** | **Sí (Masiva)** |
+| **Bronce** ($\le 160\text{ KiB}$, $\le 32\text{ KiB}$ RAM, $\le 30\text{ M}$ MACs, $\ge 63\%$) | **Modelo** | `bronce_kd_200_remoto` (200 ep Hinton KD `T=4`, PTQ) | **`bronce.onnx`** (`EXP-02a`: `Basic + DWS`, `ReLU`, DKD + CLE + PoT-QAT) | Topología + `ReLU` + CLE + PoT-QAT | — |
+| | **Test `int8`** | $63.51\%$ ($63.92\%$ FP32) | **$63.57\%$** ($63.52\%$ FP32, drop $-0.05\text{ pp}$) | **$+0.06\text{ pp}$** | **Sí** |
+| | **Flash `.espdl`** | $154.22\text{ KiB}$ | **$92.31\text{ KiB}$** | **$-61.91\text{ KiB}$ ($-40.1\%$)** | **Sí (Masiva)** |
 | | **Peak SRAM** | $18.0\text{ KiB}$ | $20.0\text{ KiB}$ | $+2.0\text{ KiB}$ ($+11.1\%$, cumple $\le 32\text{ KiB}$) | Leve trade-off |
-| | **MACs** | $9.67\text{ M}$ | **$2.975\text{ M}$** | **$-6.695\text{ M}$ ($-69.2\%$)** | **Sí (Masiva)** |
-| | **Score Oficial** | $0.1197$ (3er puesto) | **$0.05921$** | **$-0.06049$ ($-50.5\%$, $2.02\times$ mejor)** | **Sí (Decisiva)** |
-| **Plata** ($\le 128\text{ KiB}$, $\le 24\text{ KiB}$ RAM, $\le 8\text{ M}$ MACs, $\ge 62\%$) | **Modelo** | `plata_entrega_parcial` (`plata_ancha`, 200 ep KD + 20 ep FT + 3-blk CLE) | **`plata.onnx`** (`EXP-01`, **unificado con Bronce**) | Unificado y ahora **compite** ($\ge 63\%$) | — |
-| | **Test `int8`** | $\approx 62.11\%$ *(no competía)* | **$63.60\%$** *(compite)* | **$+1.49\text{ pp}$** | **Sí (Fuerte)** |
-| | **Flash `.espdl`** | $\approx 120.20\text{ KiB}$ | **$89.92\text{ KiB}$** | **$-30.28\text{ KiB}$ ($-25.2\%$)** | **Sí** |
+| | **MACs** | $9.669\text{ M}$ | **$3.868\text{ M}$** | **$-5.801\text{ M}$ ($-60.0\%$)** | **Sí (Masiva)** |
+| | **Score Oficial** | $0.11970$ (3er puesto) | **$0.06402$** | **$-0.05568$ ($-46.5\%$, $1.87\times$ mejor)** | **Sí (Decisiva)** |
+| **Plata (Mejor Comp.)** ($\le 128\text{ KiB}$, $\le 24\text{ KiB}$ RAM, $\le 8\text{ M}$ MACs, $\ge 62\%$) | **Modelo** | `plata_ancha` (200 ep KD `T=2` + 20 ep FT + 3-blk CLE) | **`plata.onnx`** (`EXP-01`: `QARep + DWS`, **modelo separado**) | Modelo independiente y ahora **compite** ($\ge 63\%$) | — |
+| | **Test `int8`** | $62.11\%$ *(62.33% FP32, no competía)* | **$63.60\%$** *(64.18% FP32, compite)* | **$+1.49\text{ pp}$** | **Sí (Fuerte)** |
+| | **Flash `.espdl`** | $120.25\text{ KiB}$ | **$89.92\text{ KiB}$** | **$-30.33\text{ KiB}$ ($-25.2\%$)** | **Sí** |
 | | **Peak SRAM** | $18.0\text{ KiB}$ ($\le 24\text{ KiB}$) | $20.0\text{ KiB}$ ($\le 24\text{ KiB}$) | $+2.0\text{ KiB}$ (cumple $\le 24\text{ KiB}$) | Leve trade-off |
-| | **MACs** | $5.36\text{ M}$ | **$2.975\text{ M}$** | **$-2.385\text{ M}$ ($-44.5\%$)** | **Sí** |
-| | **Score Oficial** | $0.0847$ | **$0.05921$** | **$-0.02549$ ($-30.1\%$)** | **Sí** |
-| **Oro** ($\le 64\text{ KiB}$, $\le 16\text{ KiB}$ RAM, $\le 2\text{ M}$ MACs, $\ge 52\%$) | **Modelo** | `oro_entrega_parcial` (100 ep CE supervisado, sin KD ni QAT) | **`oro.onnx`** (`EXP-06a`: `QARep + qa_dw`, Logit-Std KD + CLE + PoT-QAT) | Re-parametrización + KD + QAT | — |
-| | **Test `int8`** | $\ge 52.0\%$ *(decimales exactos no registrados en Drive)* | **$58.80\%$** ($58.77\%$ FP32, drop $-0.03\text{ pp}$) | **$+6.80\text{ pp}$ sobre el piso de Oro** | **Sí (Muy fuerte)** |
-| | **Flash `.espdl`** | $\le 64.0\text{ KiB}$ | **$50.52\text{ KiB}$** ($-21.1\%$ bajo tope) | Margen de $13.48\text{ KiB}$ | **Sí** |
-| | **Peak SRAM** | $\le 16.0\text{ KiB}$ | **$15.0\text{ KiB}$** | Margen de $1.0\text{ KiB}$ | **Sí** |
-| | **MACs** | $\le 2.00\text{ M}$ | **$1.720\text{ M}$** ($-14.0\%$ bajo tope) | Margen de $0.28\text{ M}$ | **Sí** |
+| | **MACs** | $5.362\text{ M}$ | **$2.975\text{ M}$** | **$-2.387\text{ M}$ ($-44.5\%$)** | **Sí** |
+| | **Score Oficial** | $0.08468$ | **$0.05921$** *(mejor del portafolio)* | **$-0.02547$ ($-30.1\%$, $1.43\times$ mejor)** | **Sí** |
+| **Oro** ($\le 64\text{ KiB}$, $\le 16\text{ KiB}$ RAM, $\le 2\text{ M}$ MACs, $\ge 52\%$) | **Modelo** | `oro_supervisado_100_local` (100 ep CE supervisado, sin KD ni QAT) | **`oro.onnx`** (`EXP-06a`: `QARep + qa_dw`, Logit-Std KD + CLE + PoT-QAT) | Re-parametrización + KD + QAT | — |
+| | **Test `int8`** | $52.34\%$ ($53.36\%$ FP32, drop $+1.02\text{ pp}$) | **$58.80\%$** ($58.77\%$ FP32, drop $-0.03\text{ pp}$) | **$+6.46\text{ pp}$** ($+6.80\text{ pp}$ sobre el piso) | **Sí (Muy fuerte)** |
+| | **Flash `.espdl`** | $52.47\text{ KiB}$ | **$50.52\text{ KiB}$** ($-21.1\%$ bajo tope) | **$-1.95\text{ KiB}$** (margen $13.48\text{ KiB}$) | **Sí** |
+| | **Peak SRAM** | $10.0\text{ KiB}$ | **$15.0\text{ KiB}$** ($\le 16.0\text{ KiB}$) | $+5.0\text{ KiB}$ (margen $1.0\text{ KiB}$) | Trade-off controlado |
+| | **MACs** | $0.999\text{ M}$ | **$1.720\text{ M}$** ($\le 2.00\text{ M}$) | $+0.722\text{ M}$ (margen $0.28\text{ M}$) | Trade-off controlado |
 
 ---
 
@@ -68,15 +70,14 @@ Además de los nuevos modelos, la Fase 2 evaluó qué ocurre al aplicar el nuevo
 ## 4. Puntos de Atención y Trade-offs Detectados
 
 1. **Ligero aumento de Peak SRAM en Bronce/Plata ($18.0 \to 20.0\text{ KiB}$):**
-   * `EXP-01` consume $2.0\text{ KiB}$ más de SRAM que `bronce_entrega_parcial` y `plata_ancha` (cuello de botella en `MaxPool /features.1`).
-   * **Impacto:** Nulo sobre la nota ni el score de competencia (cumple ampliamente $\le 32\text{ KiB}$ en Bronce y $\le 24\text{ KiB}$ en Plata). El único matiz es la mención honorífica de *menor Peak RAM en Plata*, donde $18.0\text{ KiB}$ habría sido levemente inferior a $20.0\text{ KiB}$.
+   * Tanto `EXP-02a` (`bronce.onnx`) como `EXP-01` (`plata.onnx`) consumen $2.0\text{ KiB}$ más de SRAM que `bronce_entrega_parcial` y `plata_ancha` (cuello de botella en `MaxPool /features.1`).
+   * **Impacto:** Nulo sobre la nota ni el score de competencia (cumplen ampliamente $\le 32\text{ KiB}$ en Bronce y $\le 24\text{ KiB}$ en Plata). El único matiz es la mención honorífica de *menor Peak RAM en Plata*, donde $18.0\text{ KiB}$ habría sido levemente inferior a $20.0\text{ KiB}$.
 2. **Estabilidad de Generalización (`val[512:]` $\to$ `test`):**
-   * El margen de seguridad planificado ($\ge 64.0\%$ en `val[512:]`) demostró ser exacto y necesario: `EXP-01` tuvo un drift de $-0.44\text{ pp}$ ($64.04\% \to 63.60\%$), asegurando $+0.60\text{ pp}$ de colchón real sobre el corte de $63.0\%$ en `test`.
-   * En `EXP-06a` (Oro), el drift fue de solo $-0.20\text{ pp}$ ($59.00\% \to 58.80\%$).
+   * El margen de seguridad planificado ($\ge 64.0\%$ en `val[512:]`) demostró ser exacto y necesario: `EXP-02a` (`bronce.onnx`) pasó de $64.37\%$ a **$63.57\%$** (`-0.80 pp`, $+0.57\text{ pp}$ sobre el corte de $63.0\%$), `EXP-01` (`plata.onnx`) pasó de $64.04\%$ a **$63.60\%$** (`-0.44 pp`), y `EXP-06a` (`oro.onnx`) pasó de $59.00\%$ a **$58.80\%$** (`-0.20 pp`).
 3. **Eficacia del PoT-QAT exacto para ESP32-S3:**
-   * En todos los modelos de Fase 2, la degradación `FP32 -> int8` quedó acotada entre **$-0.60\text{ pp}$ y $+0.36\text{ pp}$** en `val` (y $+0.58\text{ pp}$ / $-0.03\text{ pp}$ en `test`), eliminando el principal riesgo de las entregas parciales basadas únicamente en PTQ.
-4. **Reproducibilidad Bit-a-Bit Verificada:**
-   * Las corridas independientes de `evaluar.py --device cpu` en **Google Colab Linux** (`Python 3.12.13`) y **macOS x86_64** (`Python 3.11.7`) produjeron métricas JSON idénticas y **hashes SHA-256 idénticos** en los `.espdl`, eliminando cualquier riesgo operativo para la defensa.
+   * En todos los modelos de Fase 2, la degradación `FP32 -> int8` quedó acotada entre **$-0.60\text{ pp}$ y $+0.36\text{ pp}$** en `val` (y $-0.05\text{ pp}$ en `bronce.onnx`, $+0.58\text{ pp}$ en `plata.onnx` y $-0.03\text{ pp}$ en `oro.onnx` en `test`), eliminando el principal riesgo de las entregas parciales basadas únicamente en PTQ.
+4. **Reproducibilidad Bit-a-Bit y Unicidad Verificadas:**
+   * Las corridas independientes de `evaluar.py --device cpu` en **Google Colab Linux** y **macOS x86_64** produjeron métricas JSON idénticas y **hashes SHA-256 idénticos** en los `.espdl`, con tres modelos completamente separados (`268c8a32…`, `efb97c72…`, `3843929c…` en `.onnx`).
 
 ---
 
@@ -84,8 +85,8 @@ Además de los nuevos modelos, la Fase 2 evaluó qué ocurre al aplicar el nuevo
 
 | Objetivo de Fase 2 | Estado | Evidencia Principal |
 | :--- | :---: | :--- |
-| **Mejorar score de competencia vs. Entrega Parcial (`0.1197`)** | **Cumplido con creces** | **`0.05921`** ($-50.5\%$, más de $2\times$ mejor) con $63.60\%$ oficial en `test` |
-| **Superar y unificar Plata (`0.0847`, `~62.11%`)** | **Cumplido con creces** | **`0.05921`** ($-30.1\%$) y **$63.60\%$** ($+1.49\text{ pp}$) en el mismo modelo |
-| **Elevar Oro muy por encima de la entrega parcial ($\ge 52\%$)** | **Cumplido con creces** | **$58.80\%$ `int8`** en `test` ($+6.80\text{ pp}$ sobre el piso) en $50.52\text{ KiB}$ y $1.72\text{ M}$ MACs |
+| **Mejorar Bronce vs. Entrega Parcial (`0.11970`)** | **Cumplido con creces** | `bronce.onnx` (`EXP-02a`): **`0.06402`** ($-46.5\%$, $1.87\times$ mejor) con $63.57\%$ en `test` |
+| **Superar Plata (`0.08468`, `62.11%`) con modelo distinto** | **Cumplido con creces** | `plata.onnx` (`EXP-01`): **`0.05921`** ($-30.1\%$, mejor score del portafolio) y **$63.60\%$** ($+1.49\text{ pp}$) |
+| **Elevar Oro muy por encima de la entrega parcial (`52.34%`)** | **Cumplido con creces** | `oro.onnx` (`EXP-06a`): **$58.80\%$ `int8`** en `test` ($+6.46\text{ pp}$ vs. parcial, $+6.80\text{ pp}$ sobre el piso) |
 | **Validar la poda estructurada solicitada por el docente** | **Cumplido** | Curva documentada en `EXP-05` ($0.1199 \to 0.1025$) y `EXP-03` ($0.0592 \to 0.0535$) |
 | **Garantizar reproducibilidad y cero fuga de `test` (Reglas 1 y 3)** | **Cumplido** | Selección 100% en `val[512:]`; SHA-256 `.espdl` idéntico entre Linux y macOS |
