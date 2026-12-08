@@ -27,3 +27,4 @@ salidas/
 .env.*
 !.env.example
 **/.DS_Store
+/runs
