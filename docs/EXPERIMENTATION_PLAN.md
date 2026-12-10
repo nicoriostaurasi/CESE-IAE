@@ -1,6 +1,6 @@
 # Automated Experimentation Plan: ONNX Model Compression & Optuna Optimization for ESP32-S3
 
-> **Target Problem:** CIFAR-100 $32\times 32\times 3$ image classification compressed for ESP32-S3 (`esp-ppq` simulated `int8`, `esp32s3` target) per [ENUNCIADO.md](./ENUNCIADO.md), [ROADMAP.md](./ROADMAP.md), and [ANALYSIS.md](./ANALYSIS.md).
+> **Target Problem:** CIFAR-100 $32\times 32\times 3$ image classification compressed for ESP32-S3 (`esp-ppq` simulated `int8`, `esp32s3` target) per [ENUNCIADO.md](../referencias/ENUNCIADO.md), [ROADMAP.md](./ROADMAP.md), and [ANALYSIS.md](./ANALYSIS.md).
 >
 > **Implementation Artifact:** [optimizacion_optuna_colab.ipynb](./optimizacion_optuna_colab.ipynb) (self-contained Google Colab GPU notebook with persistent Google Drive checkpointing and Optuna SQLite storage).
 

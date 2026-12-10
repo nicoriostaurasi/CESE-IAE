@@ -97,7 +97,7 @@ Understanding *where* parameters, MACs, and RAM live in `baseline_resnet56` (CIF
 - **Identified Deficiencies to Fix in Custom Training Pipelines**:
   1. **No Best-Checkpoint Saving**: `entrenar.py` tracks `mejor = max(mejor, acc)` but discards it and exports the final epoch weights. Adding best-val checkpointing and **Exponential Moving Average (EMA)** stabilizes and improves final accuracy.
   2. **Uniform Weight Decay (`5e-4`)**: Applying heavy $L_2$ decay uniformly to BatchNorm parameters, biases, and depthwise $3 \times 3$ kernels severely degrades compact depthwise/inverted-residual models. Weight decay should be `0` on BN/bias and reduced ($\sim 4\times 10^{-5}$ to $1\times 10^{-4}$) on depthwise convolutions and very small models.
-  3. **KD Capacity Gap**: Hardcoded $\alpha = 0.9, T = 4.0$ overwhelms ultra-small students (explicitly noted in `ENUNCIADO.md` as losing $\sim 3\%$ on small models).
+  3. **KD Capacity Gap**: Hardcoded $\alpha = 0.9, T = 4.0$ overwhelms ultra-small students (explicitly noted in [`ENUNCIADO.md`](../referencias/ENUNCIADO.md) as losing $\sim 3\%$ on small models).
   4. **No Quantization-Aware Training (QAT) / Range Regularization**: Models are trained purely in FP32/FP16 with no awareness of `esp-ppq`'s power-of-two `int8` quantization grid.
 
 ### 3.4 `evaluar.py` — Exact Mechanics of the Official Judge

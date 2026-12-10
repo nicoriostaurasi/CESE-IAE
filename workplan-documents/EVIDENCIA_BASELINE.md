@@ -50,6 +50,9 @@ Cada corrida de desarrollo calibra int8 con **512 imágenes** y mide float e int
 
 ## 5. Resultados oficiales
 
+> [!NOTE]
+> Esta sección registra los resultados oficiales de la **Fase 1 / entregas parciales** (modelos en `referencias/salidas/`, ignorados por Git). Fueron **superados por los entregables finales de Fase 2** (`bronce` 63,57 %, `plata` 63,60 %, `oro` 58,80 %), documentados en el [README](../README.md) y en la [comparativa Fase 2 vs. entregas parciales](../entregables_finales/comparativa_fase_2_vs_entregas_parciales.md).
+
 Evaluación en CPU sobre las 10.000 imágenes de test de CIFAR-100. El evaluador confirmó los tres niveles.
 
 | Nivel | Accuracy int8 | Tamaño .espdl | MACs por imagen | Pico de activaciones |

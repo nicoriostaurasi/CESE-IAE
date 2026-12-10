@@ -124,9 +124,42 @@ Los cuadernos ejecutados en Google Colab T4 (`Runtime 2026.07`, Python 3.12) con
 
 ## 5. Estructura del Repositorio
 
-- [`entregables_finales/`](entregables_finales/) — Modelos finales entregados (`bronce.onnx`, `plata.onnx`, `oro.onnx`), certificados JSON oficiales de CPU en `test` y comparativa contra entregas parciales ([`comparativa_fase_2_vs_entregas_parciales.md`](entregables_finales/comparativa_fase_2_vs_entregas_parciales.md)).
-- [`figures/pareto_final.png`](figures/pareto_final.png) — Frontera de Pareto (Flash `.espdl` y MACs vs. Accuracy `int8`).
-- [`phase2/`](phase2/) — Código fuente reproducible de Fase 2 (`models.py`, `trainer.py`, `quant_hardening.py`, `pruning.py`, `screen_arch.py`, `eval_val.py`, `ledger.py`, `run_exp.py`, `test_phase2_pipeline.py`).
-- [`experimentos/`](experimentos/) — Notebooks ejecutados con trazas completas de Optuna y Waves 1–3 de Fase 2.
-- [`docs/`](docs/) — Análisis técnico ([`ANALYSIS.md`](docs/ANALYSIS.md)), plan de experimentación ([`EXPERIMENTATION_PLAN.md`](docs/EXPERIMENTATION_PLAN.md)), tablero de optimización ([`OPTIMIZATION_PLAN.md`](docs/OPTIMIZATION_PLAN.md)) y reporte completo de métricas y conclusiones de Fase 2 ([`PHASE2_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE2_RESULTS_AND_CONCLUSIONS.md)).
-- [`referencias/`](referencias/) — Evaluador oficial inmutable (`evaluar.py`), `reglas.json`, `datos.py`, `modelos.py` y `baseline_resnet56`.
+```text
+CESE-IAE/
+├── README.md
+├── .gitignore
+├── docs/                      # Documentación técnica de Fase 2
+│   ├── ANALYSIS.md
+│   ├── EXPERIMENTATION_PLAN.md
+│   ├── OPTIMIZATION_PLAN.md
+│   ├── PHASE2_RESULTS_AND_CONCLUSIONS.md
+│   └── ROADMAP.md
+├── entregables_finales/       # Entregables finales (JSON oficiales + comparativa)
+├── entregas_parciales/        # Respaldo de la entrega parcial (Fase 1)
+├── experimentos/              # Notebooks Colab ejecutados (Optuna + Waves 1–3)
+├── figures/                   # Gráficos de Pareto
+├── notebooks/                 # Plantillas Colab reutilizables
+├── phase2/                    # Paquete reproducible de Fase 2
+├── referencias/               # Material del profesor (evaluador, reglas, baseline)
+├── workplan-documents/        # Plan de trabajo y evidencias de Fase 1
+├── experimento.py             # ┐
+├── filtrar_candidatos.py      # │
+├── medir_entrenamiento.py     # │ Scripts de Fase 1
+├── entrenar_con_checkpoint.py # │ (flujo NGRT)
+├── ajustar_qat.py             # │
+├── ecualizar_plata.py         # │
+├── duraciones.py              # ┘
+├── checkpoints/               # (local, ignorado por Git)
+└── runs/                      # (local, ignorado por Git)
+```
+
+- [`docs/`](docs/) — Análisis del baseline y del cuantizador ([`ANALYSIS.md`](docs/ANALYSIS.md)), plan de experimentación ([`EXPERIMENTATION_PLAN.md`](docs/EXPERIMENTATION_PLAN.md)), hoja de ruta ([`ROADMAP.md`](docs/ROADMAP.md)), tablero de optimización ([`OPTIMIZATION_PLAN.md`](docs/OPTIMIZATION_PLAN.md)) y reporte de resultados de Fase 2 ([`PHASE2_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE2_RESULTS_AND_CONCLUSIONS.md)).
+- [`entregables_finales/`](entregables_finales/) — Metadatos (`*.json`) y certificados oficiales de CPU en `test` (`*_official.json`) de `bronce`, `plata` y `oro`, más la [comparativa contra entregas parciales](entregables_finales/comparativa_fase_2_vs_entregas_parciales.md). Los binarios `.onnx`, `.espdl` e `.info` se generan localmente y Git los ignora.
+- [`entregas_parciales/`](entregas_parciales/) — Documento de respaldo de la entrega parcial ([`Como recrearlo.docx`](entregas_parciales/Como%20recrearlo.docx)).
+- [`experimentos/`](experimentos/) — Notebooks Colab ejecutados: búsquedas Optuna (`01`–`02`) y Waves 1–3 de Fase 2 (`01`–`03`).
+- [`figures/`](figures/) — [`pareto_final.png`](figures/pareto_final.png), [`pareto_parciales_vs_finales.png`](figures/pareto_parciales_vs_finales.png) y [`comparativa_pareto.png`](figures/comparativa_pareto.png).
+- [`notebooks/`](notebooks/) — Plantillas limpias para Google Colab: entrenamiento, búsqueda Optuna y pipeline de Fase 2.
+- [`phase2/`](phase2/) — Arquitecturas y fusión (`models.py`), entrenamiento KD/DKD + EMA (`trainer.py`), CLE y PoT-QAT (`quant_hardening.py`), poda estructurada (`pruning.py`), filtro estático (`screen_arch.py`), evaluación en `val` sin fuga de `test` (`eval_val.py`), ledger (`ledger.py`), orquestador CLI (`run_exp.py`), refinamiento Optuna (`exp07_narrow_optuna.py`) y pruebas (`test_phase2_pipeline.py`).
+- [`referencias/`](referencias/) — [Enunciado](referencias/ENUNCIADO.md), evaluador oficial inmutable (`evaluar.py`), umbrales (`reglas.json`), particiones (`datos.py`), entrenador base (`entrenar.py`), bloques (`modelos.py`, incluye `BasicSE`), baseline `ResNet-56` y entorno bloqueado (`pyproject.toml`, `uv.lock`). Los directorios `datasets/` y `salidas/` son locales e ignorados por Git.
+- [`workplan-documents/`](workplan-documents/) — [Plan de trabajo](workplan-documents/PLAN_TP.md) y [evidencias de Fase 1 / entregas parciales](workplan-documents/EVIDENCIA_BASELINE.md).
+- **Scripts en la raíz (Fase 1):** filtro estático de candidatos (`filtrar_candidatos.py`), entrenamiento y validación (`experimento.py`, `entrenar_con_checkpoint.py`), medición de tiempos (`medir_entrenamiento.py`, `duraciones.py`), ajuste QAT (`ajustar_qat.py`) y ecualización de Plata (`ecualizar_plata.py`).
