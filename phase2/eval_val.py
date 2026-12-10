@@ -23,6 +23,20 @@ import evaluar
 from phase2.screen_arch import verify_esp32s3_conv_groups
 
 
+def read_espdl_input_scale(json_path: Path | str) -> float | None:
+    """Reads the PoT input-tensor scale of the first quantized op from an esp-ppq `.json` export."""
+    path = Path(json_path)
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for cfg in data.get("configs", {}).values():
+        inp = cfg.get("input") if isinstance(cfg, dict) else None
+        if isinstance(inp, dict) and "hash" in inp:
+            entry = data.get("values", {}).get(str(inp["hash"]))
+            return float(entry["scale"]) if entry and "scale" in entry else None
+    return None
+
+
 def run_error_report(graph: Any, calib_dataloader: list, device: str) -> dict[str, float]:
     """Runs esp-ppq graphwise quantization error analysis (noise-to-signal ratio)."""
     from esp_ppq.quantization.analyse import graphwise_error_analyse
@@ -50,7 +64,8 @@ def evaluate_on_val(
     """Quantizes and evaluates ONNX strictly on val[512:] (calibrating on val[:512])."""
     evaluar.fijar_hashseed()
 
-    from datos import cargar_splits, normalizar
+    from datos import normalizar
+    from phase2.splits import load_train_val_uint8
 
     onnx_path = Path(onnx_path)
     modelo = onnx.load(str(onnx_path))
@@ -80,7 +95,7 @@ def evaluate_on_val(
         res["errores"] = errores
         return res
 
-    d = cargar_splits()
+    d = load_train_val_uint8()  # train/val only: the official test split is never read
     x_val_all, y_val_all = d["val"]
     xv_calib = normalizar(x_val_all[: evaluar.N_CALIB])
     calib = [xv_calib[i : i + 32] for i in range(0, evaluar.N_CALIB, 32)]
@@ -156,6 +171,7 @@ def run_eval_val_subprocess(
     device: str = "cpu",
     error_report: bool = False,
     sin_float: bool = False,
+    n_val: int | None = None,
 ) -> dict[str, Any]:
     """Invokes phase2.eval_val in a clean subprocess with PYTHONHASHSEED=0 PYTHONUTF8=1."""
     onnx_path = Path(onnx_path).resolve()
@@ -177,6 +193,8 @@ def run_eval_val_subprocess(
         cmd.append("--error-report")
     if sin_float:
         cmd.append("--sin-float")
+    if n_val is not None:
+        cmd.extend(["--n-val", str(int(n_val))])
 
     env = dict(os.environ, PYTHONHASHSEED="0", PYTHONUTF8="1")
     proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, check=False)

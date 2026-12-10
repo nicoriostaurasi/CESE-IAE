@@ -6,7 +6,7 @@ import copy
 import random
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import torch
@@ -21,7 +21,15 @@ for p in (str(REFERENCIAS_DIR), str(REPO_ROOT)):
 
 import datos
 import modelos as ref_modelos
-from phase2.models import BasicBlock, DWSBlock, PrunedBasic
+from phase2.models import BasicBlock, BottleneckBlock, DWSBlock, InvResBlock, PrunedBasic
+from phase2.trainer import (
+    ModelEMA,
+    build_param_groups,
+    crop_flip,
+    iter_train_batches,
+    lr_at_epoch,
+    make_aug_generator,
+)
 
 
 def _model_dtype(model: nn.Module) -> torch.dtype:
@@ -280,22 +288,68 @@ def compute_pot_scale(abs_max: torch.Tensor) -> torch.Tensor:
     return torch.pow(2.0, exp)
 
 
-class PoTQuantConv2d(nn.Module):
+class _PoTObserverMixin:
+    """Activation-range observer shared by every PoT fake-quant module.
+
+    `act_max` is only updated while the module is in `train()` mode or in explicit calibration
+    mode. In `eval()` it is never mutated. `initialized` is a registered boolean buffer, so it
+    persists in `state_dict` and survives checkpointing.
+    """
+
+    def _init_observer(self, ema_decay: float) -> None:
+        self.ema_decay = float(ema_decay)
+        self.register_buffer("act_max", torch.tensor(4.0))
+        self.register_buffer("initialized", torch.tensor(False))
+        self.calibrating = False
+        self.freeze_scales = False
+
+    def begin_calibration(self) -> None:
+        self.initialized.fill_(False)
+        self.calibrating = True
+
+    def end_calibration(self) -> None:
+        self.calibrating = False
+
+    @torch.no_grad()
+    def _observe(self, x: torch.Tensor) -> None:
+        if self.freeze_scales or not (self.training or self.calibrating):
+            return
+        cur = x.detach().abs().max().clamp(min=1e-6)
+        if self.calibrating:
+            upd = torch.maximum(self.act_max, cur)
+        else:
+            upd = self.act_max * self.ema_decay + cur * (1.0 - self.ema_decay)
+        self.act_max.copy_(torch.where(self.initialized, upd, cur))
+        self.initialized.fill_(True)
+
+
+class PoTQuantAct(_PoTObserverMixin, nn.Module):
+    """Fake-quantizes the output of `inner` (or of the identity) with a per-tensor PoT scale."""
+
+    def __init__(self, inner: nn.Module | None = None, ema_decay: float = 0.99):
+        super().__init__()
+        self.inner = inner
+        self._init_observer(ema_decay)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.inner(x) if self.inner is not None else x
+        self._observe(y)
+        if self.calibrating:
+            return y
+        return pot_round_half_up_ste(y, compute_pot_scale(self.act_max))
+
+
+class PoTQuantConv2d(_PoTObserverMixin, nn.Module):
     def __init__(self, conv: nn.Conv2d, ema_decay: float = 0.99):
         super().__init__()
         self.conv = copy.deepcopy(conv)
-        self.ema_decay = ema_decay
-        self.register_buffer("act_max", torch.tensor(4.0))
-        self.initialized = False
+        self._init_observer(ema_decay)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        self._observe(x)
+        if self.calibrating:
+            return self.conv(x)
         with torch.no_grad():
-            cur_max = x.detach().abs().max().clamp(min=1e-6)
-            if not self.initialized:
-                self.act_max.copy_(cur_max)
-                self.initialized = True
-            else:
-                self.act_max.mul_(self.ema_decay).add_(cur_max, alpha=1.0 - self.ema_decay)
             w_max = self.conv.weight.detach().abs().max().clamp(min=1e-6)
         x_q = pot_round_half_up_ste(x, compute_pot_scale(self.act_max))
         w_q = pot_round_half_up_ste(self.conv.weight, compute_pot_scale(w_max))
@@ -310,58 +364,126 @@ class PoTQuantConv2d(nn.Module):
         )
 
 
-class PoTQuantLinear(nn.Module):
-    def __init__(self, linear: nn.Linear, ema_decay: float = 0.99):
+class PoTQuantLinear(_PoTObserverMixin, nn.Module):
+    def __init__(self, linear: nn.Linear, ema_decay: float = 0.99, quantize_output: bool = False):
         super().__init__()
         self.linear = copy.deepcopy(linear)
-        self.ema_decay = ema_decay
-        self.register_buffer("act_max", torch.tensor(4.0))
-        self.initialized = False
+        self._init_observer(ema_decay)
+        self.out_q: PoTQuantAct | None = PoTQuantAct(None, ema_decay) if quantize_output else None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        with torch.no_grad():
-            cur_max = x.detach().abs().max().clamp(min=1e-6)
-            if not self.initialized:
-                self.act_max.copy_(cur_max)
-                self.initialized = True
-            else:
-                self.act_max.mul_(self.ema_decay).add_(cur_max, alpha=1.0 - self.ema_decay)
-            w_max = self.linear.weight.detach().abs().max().clamp(min=1e-6)
-        x_q = pot_round_half_up_ste(x, compute_pot_scale(self.act_max))
-        w_q = pot_round_half_up_ste(self.linear.weight, compute_pot_scale(w_max))
-        return F.linear(x_q, w_q, self.linear.bias)
+        self._observe(x)
+        if self.calibrating:
+            y = F.linear(x, self.linear.weight, self.linear.bias)
+        else:
+            with torch.no_grad():
+                w_max = self.linear.weight.detach().abs().max().clamp(min=1e-6)
+            x_q = pot_round_half_up_ste(x, compute_pot_scale(self.act_max))
+            w_q = pot_round_half_up_ste(self.linear.weight, compute_pot_scale(w_max))
+            y = F.linear(x_q, w_q, self.linear.bias)
+        return self.out_q(y) if self.out_q is not None else y
 
 
-def wrap_pot_qat(fused_model: nn.Module) -> nn.Module:
+class _PoTOutHook:
+    """Forward hook that fake-quantizes a module output using `module._pot_out_q`.
+
+    Stateless on purpose: the quantizer is looked up on the module, so `copy.deepcopy` of a
+    wrapped model keeps hooks bound to the copied quantizer.
+    """
+
+    def __call__(self, module: nn.Module, inputs: Any, output: torch.Tensor) -> torch.Tensor:
+        q = getattr(module, "_pot_out_q", None)
+        return q(output) if q is not None else output
+
+
+def _residual_block_types() -> tuple[type, ...]:
+    types: list[type] = [BasicBlock, PrunedBasic, InvResBlock, BottleneckBlock, ref_modelos.Basic]
+    inv = getattr(ref_modelos, "InvRes", None)
+    if inv is not None:
+        types.append(inv)
+    return tuple(types)
+
+
+def wrap_pot_qat(
+    fused_model: nn.Module, *, quantize_aux_ops: bool = False, ema_decay: float = 0.99
+) -> nn.Module:
+    """Wraps every Conv2d/Linear with PoT fake-quant.
+
+    With `quantize_aux_ops=True` it additionally fake-quantizes residual `Add` outputs (forward
+    hook on residual blocks), global/avg pooling outputs and the final `fc` logits, mirroring the
+    per-tensor PoT activation quantizers that `esp-ppq` inserts on those tensors.
+    """
     m = copy.deepcopy(fused_model)
+    res_types = _residual_block_types()
 
     def _wrap(module: nn.Module) -> None:
         for name, child in list(module.named_children()):
             if isinstance(child, nn.Conv2d):
-                setattr(module, name, PoTQuantConv2d(child))
+                setattr(module, name, PoTQuantConv2d(child, ema_decay))
             elif isinstance(child, nn.Linear):
-                setattr(module, name, PoTQuantLinear(child))
+                setattr(module, name, PoTQuantLinear(child, ema_decay, quantize_output=quantize_aux_ops))
+            elif quantize_aux_ops and isinstance(child, (nn.AdaptiveAvgPool2d, nn.AvgPool2d)):
+                setattr(module, name, PoTQuantAct(child, ema_decay))
             else:
                 _wrap(child)
+                if quantize_aux_ops and isinstance(child, res_types) and getattr(child, "res", True):
+                    child._pot_out_q = PoTQuantAct(None, ema_decay)
+                    child.register_forward_hook(_PoTOutHook())
 
     _wrap(m)
     return m
 
 
 def unwrap_pot_qat(qat_model: nn.Module) -> nn.Module:
+    """Removes every PoT wrapper, observer module and forward hook; returns a plain CPU model."""
     m = copy.deepcopy(qat_model).eval().cpu()
 
+    def _strip_hooks(module: nn.Module) -> None:
+        for key, hook in list(module._forward_hooks.items()):
+            if isinstance(hook, _PoTOutHook):
+                module._forward_hooks.pop(key, None)
+                module._forward_hooks_with_kwargs.pop(key, None)
+                module._forward_hooks_always_called.pop(key, None)
+        if "_pot_out_q" in module._modules:
+            del module._modules["_pot_out_q"]
+
     def _unwrap(module: nn.Module) -> None:
+        _strip_hooks(module)
         for name, child in list(module.named_children()):
             if isinstance(child, PoTQuantConv2d):
                 setattr(module, name, copy.deepcopy(child.conv))
             elif isinstance(child, PoTQuantLinear):
                 setattr(module, name, copy.deepcopy(child.linear))
+            elif isinstance(child, PoTQuantAct):
+                inner = child.inner if child.inner is not None else nn.Identity()
+                setattr(module, name, copy.deepcopy(inner))
             else:
                 _unwrap(child)
 
     _unwrap(m)
     return m
+
+
+def iter_pot_observers(model: nn.Module) -> list[_PoTObserverMixin]:
+    return [mod for mod in model.modules() if isinstance(mod, _PoTObserverMixin)]
+
+
+@torch.no_grad()
+def calibrate_pot_qat(qat_model: nn.Module, x_calib: torch.Tensor, bs: int = 128) -> None:
+    """Epoch-0 calibration of `act_max` on clean data with quantization bypassed.
+
+    Mirrors `esp-ppq`, which observes ranges on the float graph. Call with `x_calib = val[:512]`.
+    """
+    was_training = qat_model.training
+    qat_model.eval()
+    observers = iter_pot_observers(qat_model)
+    for o in observers:
+        o.begin_calibration()
+    for i in range(0, len(x_calib), bs):
+        qat_model(x_calib[i : i + bs])
+    for o in observers:
+        o.end_calibration()
+    qat_model.train(was_training)
 
 
 def _set_seeds(seed: int) -> None:
@@ -406,41 +528,105 @@ def run_pot_qat(
     *,
     epochs: int = 30,
     bs: int = 128,
-    lr: float = 1e-3,
+    lr: float = 2e-4,
     seed: int = 42,
     device: str | None = None,
+    x_calib: torch.Tensor | None = None,
+    warmup_epochs: int = 3,
+    eta_min: float = 1e-6,
+    weight_decay: float = 1e-5,
+    grad_clip: float = 1.0,
+    ema_decay: float = 0.995,
+    quantize_aux_ops: bool = False,
+    freeze_act_scales: bool = False,
+    padding_mode: str = "reflect",
+    log: Callable[[str], None] | None = None,
 ) -> tuple[nn.Module, dict[str, Any]]:
-    """Exact ESP32-S3 per-tensor symmetric power-of-two QAT with FP32 self-distillation."""
+    """Hardened ESP32-S3 PoT-QAT v2 with FP32 self-distillation.
+
+    - Observers never mutate `act_max` in eval(); `initialized` is a persisted bool buffer.
+    - Epoch-0 calibration on clean `x_calib` (use val[:512]; falls back to train[:512]).
+    - Epoch-0 fake-quant accuracy on val[512:] is a hard floor: QAT can never return a state
+      worse than the calibrated PTQ-like starting point.
+    - Training uses only clean RandomCrop(pad=4, `padding_mode`) + horizontal flip, a short
+      warmup + cosine LR, gradient clipping and an EMA (act_max/initialized are copied, never averaged).
+    - `quantize_aux_ops` also fake-quantizes residual Add outputs, pooling outputs and fc logits.
+    """
+    emit = log or (lambda msg: print(msg, flush=True))
     _set_seeds(seed)
     dev = device or str(xtr.device)
+    gen = make_aug_generator(dev, seed)
     teacher_fp32 = copy.deepcopy(fused_fp32).to(dev).eval()
-    qat_model = wrap_pot_qat(fused_fp32).to(dev)
+    qat_model = wrap_pot_qat(fused_fp32, quantize_aux_ops=quantize_aux_ops).to(dev)
 
-    opt = torch.optim.SGD(qat_model.parameters(), lr=lr, momentum=0.9, weight_decay=1e-5)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, epochs), eta_min=1e-5)
+    xcal = (x_calib if x_calib is not None else xtr[:512]).to(dev)
+    calibrate_pot_qat(qat_model, xcal)
+    if freeze_act_scales:
+        for o in iter_pot_observers(qat_model):
+            o.freeze_scales = True
 
-    best_acc = -1.0
+    acc_ep0 = _eval_acc(qat_model, xva_eval, yva_eval)
+    best_acc = acc_ep0
+    best_epoch = 0
     best_state = {k: v.detach().cpu().clone() for k, v in qat_model.state_dict().items()}
-    history: list[dict[str, float]] = []
+    history: list[dict[str, Any]] = [
+        {"epoch": 0, "lr": 0.0, "train_loss": None, "val_raw_acc": round(acc_ep0, 5), "val_qat_acc": round(acc_ep0, 5)}
+    ]
+    emit(f"[pot-qat] epoch 0 (calibrated fake-quant floor) val[512:]={acc_ep0:.2%}")
+
+    opt = torch.optim.SGD(
+        build_param_groups(qat_model, wd=weight_decay, wd_dw_mult=1.0), lr=lr, momentum=0.9, nesterov=True
+    )
+    ema = ModelEMA(qat_model, decay=ema_decay, copy_keys=("act_max", "initialized"))
 
     for ep in range(1, epochs + 1):
+        cur_lr = lr_at_epoch(ep, epochs=epochs, lr=lr, warmup_epochs=warmup_epochs, eta_min=eta_min)
+        for g in opt.param_groups:
+            g["lr"] = cur_lr
         qat_model.train()
-        for xb, yb in datos.batches(xtr, ytr, bs, shuffle=True):
-            xb = datos.augment(xb, pad=4)
+        loss_sum, n_seen = 0.0, 0
+        for xb, yb in iter_train_batches(xtr, ytr, bs, gen):
+            xb = crop_flip(xb, gen, pad=4, padding_mode=padding_mode)
             s_out = qat_model(xb)
             with torch.no_grad():
                 t_out = teacher_fp32(xb)
             loss = _self_kd_logit_std(s_out, t_out, yb, alpha=0.6, T=3.0)
             opt.zero_grad(set_to_none=True)
             loss.backward()
+            if grad_clip and grad_clip > 0:
+                torch.nn.utils.clip_grad_norm_(qat_model.parameters(), grad_clip)
             opt.step()
-        sched.step()
-        if ep % 5 == 0 or ep == epochs:
-            acc = _eval_acc(qat_model, xva_eval, yva_eval)
-            history.append({"epoch": ep, "val_qat_acc": round(acc, 5)})
-            if acc >= best_acc:
-                best_acc = acc
-                best_state = {k: v.detach().cpu().clone() for k, v in qat_model.state_dict().items()}
+            ema.update(qat_model)
+            loss_sum += float(loss.detach().item()) * xb.size(0)
+            n_seen += xb.size(0)
+        acc_raw = _eval_acc(qat_model, xva_eval, yva_eval)
+        acc_ema = _eval_acc(ema.ema, xva_eval, yva_eval)
+        history.append(
+            {
+                "epoch": ep,
+                "lr": cur_lr,
+                "train_loss": round(loss_sum / max(1, n_seen), 5),
+                "val_raw_acc": round(acc_raw, 5),
+                "val_qat_acc": round(acc_ema, 5),
+            }
+        )
+        if acc_ema > best_acc:
+            best_acc = acc_ema
+            best_epoch = ep
+            best_state = {k: v.detach().cpu().clone() for k, v in ema.ema.state_dict().items()}
+        emit(
+            f"[pot-qat] ep {ep:2d}/{epochs} lr={cur_lr:.2e} loss={loss_sum / max(1, n_seen):.4f} "
+            f"| val[512:] raw={acc_raw:.2%} ema={acc_ema:.2%} (best={best_acc:.2%}@{best_epoch})"
+        )
 
     qat_model.load_state_dict(best_state)
-    return unwrap_pot_qat(qat_model), {"best_qat_val_acc": best_acc, "history": history}
+    info = {
+        "best_qat_val_acc": best_acc,
+        "epoch0_val_acc": acc_ep0,
+        "best_epoch": best_epoch,
+        "floor_preserved": bool(best_acc >= acc_ep0),
+        "quantize_aux_ops": bool(quantize_aux_ops),
+        "freeze_act_scales": bool(freeze_act_scales),
+        "history": history,
+    }
+    return unwrap_pot_qat(qat_model), info
