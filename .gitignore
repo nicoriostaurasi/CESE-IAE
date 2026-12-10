@@ -11,6 +11,8 @@ venv/
 # Datos y resultados generados
 datasets/
 salidas/
+/checkpoints
+/entregables_finales/*.onnx
 *.onnx
 *.onnx.data
 *.pth
@@ -24,3 +26,5 @@ salidas/
 .env
 .env.*
 !.env.example
+**/.DS_Store
+/runs

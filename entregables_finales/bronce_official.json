@@ -1,0 +1,17 @@
+{
+  "modelo": "bronce.onnx",
+  "parametros": 67308,
+  "macs": 3868224,
+  "pico_activaciones_bytes": 20480,
+  "pico_en": "MaxPool /features/features.1/MaxPool",
+  "pesos_bytes": 94528,
+  "acc_int8": 0.6357,
+  "acc_float": 0.6352,
+  "niveles": [
+    "Bronce",
+    "Plata"
+  ],
+  "nivel": "Plata",
+  "compite": true,
+  "score": 0.06401769568732775
+}
