@@ -707,7 +707,10 @@ def test_colab_runner_invalidates_stale_artifacts_and_tracks_qat_stage(tmp_path,
     assert torch.load(tmp_path / "r.checkpoint.pth", map_location="cpu", weights_only=True)["stage"] == "done"
 
 
-@pytest.mark.parametrize("module", ["trainer.py", "colab_runner.py", "splits.py", "quant_hardening.py", "eval_val.py"])
+@pytest.mark.parametrize(
+    "module",
+    ["trainer.py", "colab_runner.py", "splits.py", "quant_hardening.py", "eval_val.py", "diag_qat_transfer.py"],
+)
 def test_phase4_code_never_reads_the_test_split(module):
     src = (REPO_ROOT / "phase4" / module).read_text(encoding="utf-8")
     assert "cargar_splits" not in src
@@ -750,7 +753,7 @@ def test_notebook_has_no_emojis_and_fixed_bugs():
     assert "---no-deps" not in full
     ids = [c.get("id") for c in cells]
     assert ids.index("sec-7-static-header") < ids.index("sec-7-static-code")
-    assert 'REPO_BRANCH = "aml-dev-phase4"' in full
+    assert 'REPO_BRANCH = "fix/phase4-cache-and-qat-pipeline"' in full
     assert "+refs/heads/{REPO_BRANCH}:refs/remotes/origin/{REPO_BRANCH}" in full
     assert "add_gridspec(2, 2" in full
     assert "EPOCAS < 250" in full
