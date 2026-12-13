@@ -1,4 +1,4 @@
-"""Colab-friendly end-to-end Phase 2 runner (Rule 1 and Rule 3 compliant).
+"""Colab-friendly end-to-end Phase 3 runner (Rule 1 and Rule 3 compliant).
 
 Pipeline: long cosine training (CutMix / TrivialAugment / Cutout, augmentation annealing,
 annealing-safe early stopping) -> exact fusion -> full-chain CLE -> PTQ-0 floor export ->
@@ -13,12 +13,14 @@ from __future__ import annotations
 import argparse
 import copy
 import csv
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Callable
@@ -31,7 +33,6 @@ for _p in (str(REFERENCIAS_DIR), str(REPO_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from phase2.eval_val import read_espdl_input_scale, run_eval_val_subprocess
 from phase2.ledger import current_git_sha
 from phase2.models import (
     EXPERIMENT_SPECS,
@@ -41,10 +42,11 @@ from phase2.models import (
     fuse_model,
     load_student_checkpoint,
 )
-from phase2.quant_hardening import apply_cle_auto, run_pot_qat
 from phase2.screen_arch import auto_trim_oro_cfg, screen_pytorch_module
-from phase2.splits import load_gpu_splits
-from phase2.trainer import atomic_write_text, load_teacher_model, train_recipe_v2
+from phase3.eval_val import read_espdl_input_scale, run_eval_val_subprocess
+from phase3.quant_hardening import apply_cle_auto, run_pot_qat
+from phase3.splits import load_gpu_splits
+from phase3.trainer import atomic_torch_save, atomic_write_text, load_teacher_model, train_recipe_v2
 
 MIN_LONG_EPOCHS = 250
 COMPETITION_VAL_GATE = 0.640
@@ -101,7 +103,7 @@ PRESETS: dict[str, dict[str, Any]] = {
 
 @dataclass
 class RunConfig:
-    """All knobs of a long Phase 2 run (mirrors the Colab configuration cell)."""
+    """All knobs of a long Phase 3 run (mirrors the Colab configuration cell)."""
 
     exp_spec: str = "EXP-01-c3_96"
     run_name: str = "exp01_c3_96_long350"
@@ -216,6 +218,32 @@ def default_teacher_path() -> Path:
     return REFERENCIAS_DIR / "baseline_resnet56.pth"
 
 
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _artifact_matches_fp32(json_path: Path, fp32_sha256: str) -> bool:
+    if not json_path.is_file():
+        return False
+    try:
+        payload = json.loads(json_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return payload.get("source_fp32_sha256") == fp32_sha256
+
+
+def _set_checkpoint_stage(ckpt_path: Path, stage: str) -> None:
+    if not ckpt_path.is_file():
+        return
+    ck = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    ck["stage"] = stage
+    atomic_torch_save(ck, ckpt_path)
+
+
 # ---------------------------------------------------------------------------
 # Static pre-flight (no training, no dataset)
 # ---------------------------------------------------------------------------
@@ -281,7 +309,6 @@ def run_preflight(rc: RunConfig, work_dir: Path | None = None) -> dict[str, Any]
 
 def _count_ops(onnx_path: Path) -> dict[str, int]:
     import onnx
-    from collections import Counter
 
     m = onnx.load(str(onnx_path))
     return dict(Counter(n.op_type for n in m.graph.node))
@@ -291,14 +318,6 @@ def _assert_clean_graph(onnx_path: Path) -> None:
     ops = _count_ops(onnx_path)
     if ops.get("BatchNormalization", 0) != 0 or ops.get("Clip", 0) != 0:
         raise AssertionError(f"{onnx_path.name}: expected 0 BatchNormalization and 0 Clip nodes, got {ops}")
-
-
-def _eval_cached(
-    onnx_path: Path, json_path: Path, espdl_path: Path, *, reuse: bool, n_val: int | None
-) -> dict[str, Any]:
-    if reuse and json_path.is_file() and espdl_path.is_file():
-        return json.loads(json_path.read_text(encoding="utf-8"))
-    return run_eval_val_subprocess(onnx_path, json_path, espdl_path=espdl_path, device="cpu", n_val=n_val)
 
 
 def select_winner(ev_ptq0: dict[str, Any], ev_qat: dict[str, Any] | None) -> str:
@@ -374,6 +393,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         teacher = load_teacher_model(t_path, dev)
 
     # --- FP32 training (resumable; handles anneal + early stop) ---
+    fp32_final_stage = "anneal" if rc.anneal_epochs > 0 else "main"
     tr = train_recipe_v2(
         cfg=cfg,
         run_dir=run_dir,
@@ -413,8 +433,17 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         early_stop_patience=rc.early_stop_patience,
         early_stop_min_delta=rc.early_stop_min_delta,
         eval_every=rc.eval_every,
+        final_stage=fp32_final_stage,
         log=emit,
     )
+
+    ckpt_path = run_dir / f"{name}.checkpoint.pth"
+    fp32_sha256 = file_sha256(tr["best_ema_pth"])
+    fp32_meta = {
+        "source_fp32_sha256": fp32_sha256,
+        "source_fp32_best_epoch": int(tr["best_epoch"]),
+        "source_fp32_epochs": int(rc.epochs),
+    }
 
     # --- exact fusion + full-chain CLE ---
     raw_m, _ = load_student_checkpoint(tr["best_ema_pth"])
@@ -431,10 +460,22 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
     ptq0_onnx = run_dir / f"{name}_ptq0.onnx"
     ptq0_json = run_dir / f"{name}_ptq0.eval.json"
     ptq0_espdl = run_dir / f"{name}_ptq0.espdl"
-    if not (rc.resume and ptq0_onnx.is_file() and ptq0_json.is_file()):
+    reuse_ptq0 = (
+        rc.resume
+        and ptq0_onnx.is_file()
+        and ptq0_espdl.is_file()
+        and _artifact_matches_fp32(ptq0_json, fp32_sha256)
+    )
+    if reuse_ptq0:
+        ev_ptq0 = json.loads(ptq0_json.read_text(encoding="utf-8"))
+        _assert_clean_graph(ptq0_onnx)
+        emit(f"[{name}] Reusing cached PTQ-0 artifacts matching FP32 sha256={fp32_sha256[:10]}")
+    else:
         export_onnx_safe(cle_m, ptq0_onnx)
-    _assert_clean_graph(ptq0_onnx)
-    ev_ptq0 = _eval_cached(ptq0_onnx, ptq0_json, ptq0_espdl, reuse=rc.resume, n_val=rc.eval_n_val)
+        _assert_clean_graph(ptq0_onnx)
+        ev_ptq0 = run_eval_val_subprocess(ptq0_onnx, ptq0_json, espdl_path=ptq0_espdl, device="cpu", n_val=rc.eval_n_val)
+        ev_ptq0.update(fp32_meta)
+        atomic_write_text(ptq0_json, json.dumps(ev_ptq0, indent=2))
     emit(f"[{name}] PTQ-0 CPU val int8={ev_ptq0['acc_int8']:.2%} fp32={ev_ptq0.get('acc_float', float('nan')):.2%}")
 
     # --- PoT-QAT v2 ---
@@ -445,10 +486,21 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
     qat_espdl = run_dir / f"{name}_qat.espdl"
     qat_hist_path = run_dir / f"{name}_qat_history.json"
     if rc.run_pot_qat:
-        if rc.resume and qat_onnx.is_file() and qat_json.is_file() and qat_hist_path.is_file():
+        reuse_qat = (
+            rc.resume
+            and qat_onnx.is_file()
+            and qat_espdl.is_file()
+            and qat_hist_path.is_file()
+            and _artifact_matches_fp32(qat_json, fp32_sha256)
+            and _artifact_matches_fp32(qat_hist_path, fp32_sha256)
+        )
+        if reuse_qat:
             qat_info = json.loads(qat_hist_path.read_text(encoding="utf-8"))
-            emit(f"[{name}] Reusing completed PoT-QAT artifacts")
+            ev_qat = json.loads(qat_json.read_text(encoding="utf-8"))
+            _assert_clean_graph(qat_onnx)
+            emit(f"[{name}] Reusing cached PoT-QAT artifacts matching FP32 sha256={fp32_sha256[:10]}")
         else:
+            _set_checkpoint_stage(ckpt_path, "qat")
             qat_m, qat_info = run_pot_qat(
                 cle_m,
                 xtr,
@@ -466,10 +518,13 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
                 padding_mode=rc.padding_mode,
                 log=emit,
             )
+            qat_info.update(fp32_meta)
             export_onnx_safe(qat_m, qat_onnx)
             atomic_write_text(qat_hist_path, json.dumps(qat_info, indent=2))
-        _assert_clean_graph(qat_onnx)
-        ev_qat = _eval_cached(qat_onnx, qat_json, qat_espdl, reuse=rc.resume, n_val=rc.eval_n_val)
+            _assert_clean_graph(qat_onnx)
+            ev_qat = run_eval_val_subprocess(qat_onnx, qat_json, espdl_path=qat_espdl, device="cpu", n_val=rc.eval_n_val)
+            ev_qat.update(fp32_meta)
+            atomic_write_text(qat_json, json.dumps(ev_qat, indent=2))
         emit(f"[{name}] PoT-QAT v2 CPU val int8={ev_qat['acc_int8']:.2%} fp32={ev_qat.get('acc_float', float('nan')):.2%}")
 
     # --- promotion ---
@@ -492,6 +547,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "exp_spec": rc.exp_spec,
         "arch": describe_cfg(cfg),
         "git_sha": current_git_sha(REPO_ROOT),
+        **fp32_meta,
         "winner": winner,
         "final_onnx": str(final_onnx),
         "fp32_best_ema_val": tr["best_val_fp32"],
@@ -520,6 +576,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "test_split_used": False,
     }
     atomic_write_text(run_dir / f"{name}_summary.json", json.dumps(summary, indent=2))
+    _set_checkpoint_stage(ckpt_path, "done")
     emit(f"[{name}] winner={winner} val int8={summary['val_int8']:.2%} score={summary['score']} gate_ok={summary['competition_gate_ok']}")
     return {"summary": summary, "ptq0": ev_ptq0, "qat": ev_qat, "train": tr, "qat_info": qat_info}
 

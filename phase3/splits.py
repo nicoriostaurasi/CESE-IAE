@@ -1,4 +1,4 @@
-"""Train/val-only data access for Phase 2 (Rule 1: the official test split is never read).
+"""Train/val-only data access for Phase 3 (Rule 1: the official test split is never read).
 
 The reference split helper in `datos.py` also materializes the 10,000-image test arrays.
 This module reproduces its train/val permutation exactly while reading only the `x_train` /
