@@ -44,7 +44,7 @@ from phase2.models import (
 )
 from phase2.screen_arch import auto_trim_oro_cfg, screen_pytorch_module
 from phase3.eval_val import read_espdl_input_scale, run_eval_val_subprocess
-from phase3.quant_hardening import apply_cle_auto, run_pot_qat
+from phase3.quant_hardening import VALID_CALIB_MODES, apply_cle_auto, run_pot_qat
 from phase3.splits import load_gpu_splits
 from phase3.trainer import atomic_torch_save, atomic_write_text, load_teacher_model, train_recipe_v2
 
@@ -112,6 +112,9 @@ class RunConfig:
     # schedule
     epochs: int = 350
     anneal_epochs: int = 15
+    anneal_lr: float = 5e-3
+    prefer_annealed_checkpoint: bool = True
+    anneal_max_drop: float = 0.003
     bs: int = 128
     lr: float = 0.20
     wd: float = 3e-4
@@ -147,10 +150,14 @@ class RunConfig:
     run_cle: bool = True
     run_pot_qat: bool = True
     qat_epochs: int = 30
-    qat_lr: float = 2e-4
+    qat_lr: float = 1e-4
     qat_warmup_epochs: int = 3
     qat_quantize_aux_ops: bool = True
-    qat_freeze_act_scales: bool = False
+    qat_calib_mode: str = "esp_ppq"
+    qat_freeze_act_scales: bool = True
+    qat_self_kd_alpha: float = 0.75
+    qat_self_kd_T: float = 3.0
+    kure_lambda: float = 0.0
     competition_val_gate: float = COMPETITION_VAL_GATE
     # test / smoke hooks
     allow_short: bool = False
@@ -195,6 +202,8 @@ class RunConfig:
             raise ValueError("cutmix_prob and trivial_aug_prob must be in [0, 1]")
         if self.exp_spec == "custom" and not isinstance(self.custom_cfg, dict):
             raise ValueError("exp_spec='custom' requires custom_cfg (a ConfigurableNet dict)")
+        if self.qat_calib_mode not in VALID_CALIB_MODES:
+            raise ValueError(f"Unsupported qat_calib_mode: {self.qat_calib_mode!r}. Options: {VALID_CALIB_MODES}")
 
     def to_jsonable(self) -> dict[str, Any]:
         d = asdict(self)
@@ -226,14 +235,49 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _artifact_matches_fp32(json_path: Path, fp32_sha256: str) -> bool:
+def _hash_dict(payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _ptq0_cache_fingerprint(rc: RunConfig) -> str:
+    return _hash_dict({"run_cle": bool(rc.run_cle)})
+
+
+def _qat_cache_fingerprint(rc: RunConfig) -> str:
+    return _hash_dict(
+        {
+            "run_cle": bool(rc.run_cle),
+            "qat_epochs": int(rc.qat_epochs),
+            "qat_calib_mode": str(rc.qat_calib_mode),
+            "qat_freeze_act_scales": bool(rc.qat_freeze_act_scales),
+            "qat_quantize_aux_ops": bool(rc.qat_quantize_aux_ops),
+            "qat_lr": float(rc.qat_lr),
+            "qat_self_kd_alpha": float(rc.qat_self_kd_alpha),
+            "qat_self_kd_T": float(rc.qat_self_kd_T),
+            "kure_lambda": float(rc.kure_lambda),
+        }
+    )
+
+
+def _artifact_matches_fp32(
+    json_path: Path,
+    fp32_sha256: str,
+    *,
+    fingerprint_key: str | None = None,
+    expected_fingerprint: str | None = None,
+) -> bool:
     if not json_path.is_file():
         return False
     try:
         payload = json.loads(json_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
-    return payload.get("source_fp32_sha256") == fp32_sha256
+    if payload.get("source_fp32_sha256") != fp32_sha256:
+        return False
+    if fingerprint_key is not None and payload.get(fingerprint_key) != expected_fingerprint:
+        return False
+    return True
 
 
 def _set_checkpoint_stage(ckpt_path: Path, stage: str) -> None:
@@ -427,6 +471,9 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         trivial_aug=rc.trivial_aug,
         trivial_aug_prob=rc.trivial_aug_prob,
         anneal_epochs=rc.anneal_epochs,
+        anneal_lr=rc.anneal_lr,
+        prefer_annealed_checkpoint=rc.prefer_annealed_checkpoint,
+        anneal_max_drop=rc.anneal_max_drop,
         use_sgdr=rc.use_sgdr,
         early_stop=rc.early_stop,
         early_stop_min_epoch=rc.early_stop_min_epoch,
@@ -457,6 +504,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
     emit(f"[{name}] fuse_diff={fuse_diff:.2e} | cle_pairs={cle_pairs} | cle_diff={cle_diff:.2e}")
 
     # --- PTQ-0 floor ---
+    ptq0_fp = _ptq0_cache_fingerprint(rc)
     ptq0_onnx = run_dir / f"{name}_ptq0.onnx"
     ptq0_json = run_dir / f"{name}_ptq0.eval.json"
     ptq0_espdl = run_dir / f"{name}_ptq0.espdl"
@@ -464,7 +512,9 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         rc.resume
         and ptq0_onnx.is_file()
         and ptq0_espdl.is_file()
-        and _artifact_matches_fp32(ptq0_json, fp32_sha256)
+        and _artifact_matches_fp32(
+            ptq0_json, fp32_sha256, fingerprint_key="ptq0_fingerprint", expected_fingerprint=ptq0_fp
+        )
     )
     if reuse_ptq0:
         ev_ptq0 = json.loads(ptq0_json.read_text(encoding="utf-8"))
@@ -475,10 +525,12 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         _assert_clean_graph(ptq0_onnx)
         ev_ptq0 = run_eval_val_subprocess(ptq0_onnx, ptq0_json, espdl_path=ptq0_espdl, device="cpu", n_val=rc.eval_n_val)
         ev_ptq0.update(fp32_meta)
+        ev_ptq0["ptq0_fingerprint"] = ptq0_fp
         atomic_write_text(ptq0_json, json.dumps(ev_ptq0, indent=2))
     emit(f"[{name}] PTQ-0 CPU val int8={ev_ptq0['acc_int8']:.2%} fp32={ev_ptq0.get('acc_float', float('nan')):.2%}")
 
     # --- PoT-QAT v2 ---
+    qat_fp = _qat_cache_fingerprint(rc)
     ev_qat: dict[str, Any] | None = None
     qat_info: dict[str, Any] = {"history": []}
     qat_onnx = run_dir / f"{name}_qat.onnx"
@@ -491,8 +543,12 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
             and qat_onnx.is_file()
             and qat_espdl.is_file()
             and qat_hist_path.is_file()
-            and _artifact_matches_fp32(qat_json, fp32_sha256)
-            and _artifact_matches_fp32(qat_hist_path, fp32_sha256)
+            and _artifact_matches_fp32(
+                qat_json, fp32_sha256, fingerprint_key="qat_fingerprint", expected_fingerprint=qat_fp
+            )
+            and _artifact_matches_fp32(
+                qat_hist_path, fp32_sha256, fingerprint_key="qat_fingerprint", expected_fingerprint=qat_fp
+            )
         )
         if reuse_qat:
             qat_info = json.loads(qat_hist_path.read_text(encoding="utf-8"))
@@ -501,6 +557,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
             emit(f"[{name}] Reusing cached PoT-QAT artifacts matching FP32 sha256={fp32_sha256[:10]}")
         else:
             _set_checkpoint_stage(ckpt_path, "qat")
+            ptq0_side_json = ptq0_espdl.with_suffix(".json")
             qat_m, qat_info = run_pot_qat(
                 cle_m,
                 xtr,
@@ -515,15 +572,22 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
                 seed=rc.seed,
                 quantize_aux_ops=rc.qat_quantize_aux_ops,
                 freeze_act_scales=rc.qat_freeze_act_scales,
+                calib_mode=rc.qat_calib_mode,
+                esp_ppq_json_path=ptq0_side_json if ptq0_side_json.is_file() else None,
+                self_kd_alpha=rc.qat_self_kd_alpha,
+                self_kd_T=rc.qat_self_kd_T,
+                kure_lambda=rc.kure_lambda,
                 padding_mode=rc.padding_mode,
                 log=emit,
             )
             qat_info.update(fp32_meta)
+            qat_info["qat_fingerprint"] = qat_fp
             export_onnx_safe(qat_m, qat_onnx)
             atomic_write_text(qat_hist_path, json.dumps(qat_info, indent=2))
             _assert_clean_graph(qat_onnx)
             ev_qat = run_eval_val_subprocess(qat_onnx, qat_json, espdl_path=qat_espdl, device="cpu", n_val=rc.eval_n_val)
             ev_qat.update(fp32_meta)
+            ev_qat["qat_fingerprint"] = qat_fp
             atomic_write_text(qat_json, json.dumps(ev_qat, indent=2))
         emit(f"[{name}] PoT-QAT v2 CPU val int8={ev_qat['acc_int8']:.2%} fp32={ev_qat.get('acc_float', float('nan')):.2%}")
 
@@ -552,12 +616,18 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "final_onnx": str(final_onnx),
         "fp32_best_ema_val": tr["best_val_fp32"],
         "fp32_best_epoch": tr["best_epoch"],
+        "best_main_acc": tr.get("best_main_acc"),
+        "best_anneal_acc": tr.get("best_anneal_acc"),
+        "selected_fp32_stage": tr.get("selected_fp32_stage", "main"),
         "early_stopped": tr["early_stopped"],
         "stop_epoch": tr["stop_epoch"],
         "anneal_start_epoch": tr["anneal_start_epoch"],
         "ptq0_val_int8": ev_ptq0["acc_int8"],
         "qat_val_int8": ev_qat["acc_int8"] if ev_qat else None,
         "qat_epoch0_fakeq_val": qat_info.get("epoch0_val_acc"),
+        "qat_best_branch": qat_info.get("best_branch"),
+        "qat_calib_mode": rc.qat_calib_mode,
+        "qat_freeze_act_scales": rc.qat_freeze_act_scales,
         "val_int8": src_ev["acc_int8"],
         "val_fp32": src_ev.get("acc_float"),
         "quant_drop_pp": src_ev.get("drop_fp32_int8_pp"),
@@ -579,6 +649,229 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
     _set_checkpoint_stage(ckpt_path, "done")
     emit(f"[{name}] winner={winner} val int8={summary['val_int8']:.2%} score={summary['score']} gate_ok={summary['competition_gate_ok']}")
     return {"summary": summary, "ptq0": ev_ptq0, "qat": ev_qat, "train": tr, "qat_info": qat_info}
+
+
+QAT_ABLATION_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "tag": "QAT-A",
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "qat_lr": 1e-4,
+        "self_kd_alpha": 0.75,
+        "kure_lambda": 0.0,
+    },
+    {
+        "tag": "QAT-B",
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "qat_lr": 5e-5,
+        "self_kd_alpha": 0.85,
+        "kure_lambda": 0.0,
+    },
+    {
+        "tag": "QAT-C",
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "qat_lr": 1e-4,
+        "self_kd_alpha": 0.75,
+        "kure_lambda": 1e-3,
+    },
+)
+
+
+def run_qat_ablation_suite(
+    run_cfg: RunConfig,
+    work_dir: Path | str | None = None,
+    *,
+    log: Callable[[str], None] | None = None,
+    eval_fn: Callable[..., dict[str, Any]] | None = None,
+    splits: dict[str, torch.Tensor] | None = None,
+) -> dict[str, Any]:
+    """Runs PTQ-0/SNR diagnostics and 3 fast PoT-QAT v2 ablations (QAT-A/B/C) on an existing FP32 checkpoint."""
+    from phase3.diag_qat_transfer import _load_checkpoint_candidates, run_diagnostic
+
+    emit = log or (lambda msg: print(msg, flush=True))
+    run_dir = Path(run_cfg.run_dir)
+    out_dir = Path(work_dir) if work_dir is not None else (run_dir / "qat_ablation")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dev = run_cfg.device or ("cuda" if torch.cuda.is_available() else "cpu")
+
+    sp = splits if splits is not None else load_gpu_splits(dev)
+    xtr, ytr = sp["xtr"].to(dev), sp["ytr"].to(dev)
+    if run_cfg.max_train is not None:
+        xtr, ytr = xtr[: run_cfg.max_train], ytr[: run_cfg.max_train]
+    xcal = sp["xcal"].to(dev)
+    xva_eval, yva_eval = sp["xva_eval"].to(dev), sp["yva_eval"].to(dev)
+    if run_cfg.eval_n_val is not None:
+        xva_eval = xva_eval[: int(run_cfg.eval_n_val)]
+        yva_eval = yva_eval[: int(run_cfg.eval_n_val)]
+
+    evaluator = eval_fn or run_eval_val_subprocess
+
+    # 1. Diagnose PTQ-0 (best_fp32 vs annealed ckpt, CLE=False vs CLE=True) + layerwise SNR
+    diag = run_diagnostic(
+        run_dir,
+        run_name=run_cfg.run_name,
+        n_val=run_cfg.eval_n_val,
+        eval_fn=evaluator,
+        splits=sp,
+        log=emit,
+    )
+    rec = diag["recommended_ptq0"]
+    if rec is None:
+        raise RuntimeError(f"Diagnostic produced no PTQ-0 recommendation in {run_dir}")
+
+    # 2. Rebuild the recommended fused/CLE starting model
+    cands = {c["id"]: c for c in _load_checkpoint_candidates(run_dir, run_cfg.run_name)}
+    base_cand = cands[rec["checkpoint"]]
+    fused_m, _ = fuse_model(base_cand["model"], verify=True, tol=1e-5)
+    if rec["run_cle"]:
+        prep_m, cle_pairs, _ = apply_cle_auto(fused_m, tol=1e-5)
+    else:
+        prep_m, cle_pairs = fused_m, 0
+    esp_json = Path(rec["espdl_json_path"]) if rec.get("espdl_json_path") else None
+    emit(
+        f"[ablation] Starting from {rec['variant']} (checkpoint={rec['checkpoint']}, "
+        f"run_cle={rec['run_cle']}, cle_pairs={cle_pairs}, val_int8={rec['acc_int8']:.2%})"
+    )
+
+    rows: list[dict[str, Any]] = [
+        {
+            "tag": f"PTQ0-best ({rec['variant']})",
+            "checkpoint": rec["checkpoint"],
+            "run_cle": rec["run_cle"],
+            "calib_mode": "esp_ppq",
+            "freeze_act_scales": True,
+            "qat_lr": 0.0,
+            "self_kd_alpha": 0.0,
+            "kure_lambda": 0.0,
+            "best_branch": "ptq0",
+            "best_epoch": 0,
+            "best_fakeq_val": None,
+            "acc_float": rec.get("acc_float"),
+            "acc_int8": rec.get("acc_int8"),
+            "quant_drop_pp": rec.get("quant_drop_pp"),
+            "espdl_kib": rec.get("espdl_kib"),
+            "score": rec.get("score"),
+            "tiers": rec.get("tiers", []),
+            "onnx_path": rec.get("onnx_path"),
+        }
+    ]
+
+    # 3. Run QAT-A / QAT-B / QAT-C
+    for spec in QAT_ABLATION_SPECS:
+        tag = spec["tag"]
+        slug = tag.lower().replace("-", "_")
+        qat_m, qat_info = run_pot_qat(
+            prep_m,
+            xtr,
+            ytr,
+            xva_eval,
+            yva_eval,
+            x_calib=xcal,
+            epochs=run_cfg.qat_epochs,
+            bs=run_cfg.bs,
+            lr=spec["qat_lr"],
+            warmup_epochs=run_cfg.qat_warmup_epochs,
+            seed=run_cfg.seed,
+            device=dev,
+            quantize_aux_ops=run_cfg.qat_quantize_aux_ops,
+            freeze_act_scales=spec["freeze_act_scales"],
+            calib_mode=spec["calib_mode"],
+            esp_ppq_json_path=esp_json if (esp_json is not None and esp_json.is_file()) else None,
+            self_kd_alpha=spec["self_kd_alpha"],
+            self_kd_T=run_cfg.qat_self_kd_T,
+            kure_lambda=spec["kure_lambda"],
+            padding_mode=run_cfg.padding_mode,
+            log=emit,
+        )
+        onnx_path = out_dir / f"{run_cfg.run_name}_{slug}.onnx"
+        espdl_path = out_dir / f"{run_cfg.run_name}_{slug}.espdl"
+        eval_json = out_dir / f"{run_cfg.run_name}_{slug}.eval.json"
+        hist_json = out_dir / f"{run_cfg.run_name}_{slug}_history.json"
+        export_onnx_safe(qat_m, onnx_path)
+        _assert_clean_graph(onnx_path)
+        atomic_write_text(hist_json, json.dumps(qat_info, indent=2))
+        ev = evaluator(
+            onnx_path,
+            eval_json,
+            espdl_path=espdl_path,
+            device="cpu",
+            n_val=run_cfg.eval_n_val,
+        )
+        row = {
+            "tag": tag,
+            "checkpoint": rec["checkpoint"],
+            "run_cle": rec["run_cle"],
+            "calib_mode": spec["calib_mode"],
+            "freeze_act_scales": spec["freeze_act_scales"],
+            "qat_lr": spec["qat_lr"],
+            "self_kd_alpha": spec["self_kd_alpha"],
+            "kure_lambda": spec["kure_lambda"],
+            "best_branch": qat_info.get("best_branch"),
+            "best_epoch": qat_info.get("best_epoch"),
+            "best_fakeq_val": qat_info.get("best_fakeq_val"),
+            "acc_float": ev.get("acc_float"),
+            "acc_int8": ev.get("acc_int8"),
+            "quant_drop_pp": ev.get("drop_fp32_int8_pp"),
+            "espdl_kib": ev.get("pesos_kib"),
+            "score": ev.get("score"),
+            "tiers": ev.get("niveles", []),
+            "onnx_path": str(onnx_path),
+        }
+        rows.append(row)
+        emit(
+            f"[ablation] {tag} | branch={row['best_branch']}@{row['best_epoch']} | "
+            f"FakeQ={float(row['best_fakeq_val'] or 0.0):.2%} | "
+            f"FP32={float(row['acc_float'] or 0.0):.2%} -> Int8={float(row['acc_int8'] or 0.0):.2%} "
+            f"(drop={float(row['quant_drop_pp'] or 0.0):+.2f} pp) | score={row['score']}"
+        )
+
+    best_row = max(rows, key=lambda r: (float(r.get("acc_int8") or -1.0), float(r.get("acc_float") or -1.0)))
+
+    csv_cols = [
+        "tag",
+        "checkpoint",
+        "run_cle",
+        "calib_mode",
+        "freeze_act_scales",
+        "qat_lr",
+        "self_kd_alpha",
+        "kure_lambda",
+        "best_branch",
+        "best_epoch",
+        "best_fakeq_val",
+        "acc_float",
+        "acc_int8",
+        "quant_drop_pp",
+        "espdl_kib",
+        "score",
+        "tiers",
+        "onnx_path",
+    ]
+    csv_path = out_dir / "qat_ablation_comparison.csv"
+    tmp_csv = csv_path.with_name(csv_path.name + ".tmp")
+    with tmp_csv.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=csv_cols)
+        w.writeheader()
+        for r in rows:
+            out_r = {k: r.get(k, "") for k in csv_cols}
+            if isinstance(out_r["tiers"], list):
+                out_r["tiers"] = ",".join(str(t) for t in out_r["tiers"])
+            w.writerow(out_r)
+    tmp_csv.replace(csv_path)
+
+    payload = {
+        "run_name": run_cfg.run_name,
+        "run_dir": str(run_dir),
+        "out_dir": str(out_dir),
+        "test_split_used": False,
+        "recommended_ptq0": rec,
+        "best_candidate": best_row,
+        "results": rows,
+    }
+    atomic_write_text(out_dir / "qat_ablation_comparison.json", json.dumps(payload, indent=2))
+    return payload
 
 
 # ---------------------------------------------------------------------------

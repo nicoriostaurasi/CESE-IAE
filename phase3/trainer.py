@@ -637,6 +637,9 @@ def train_recipe_v2(
     trivial_aug: bool = False,
     trivial_aug_prob: float = 0.5,
     anneal_epochs: int = 0,
+    anneal_lr: float = 5e-3,
+    prefer_annealed_checkpoint: bool = True,
+    anneal_max_drop: float = 0.003,
     use_sgdr: bool = False,
     sgdr_t0: int = 50,
     early_stop: bool = False,
@@ -700,6 +703,8 @@ def train_recipe_v2(
     ckpt_path = run_dir / f"{run_name}.checkpoint.pth"
     best_path = run_dir / "best_fp32.pth"
     best_ema_path = run_dir / f"{run_name}.best_ema_fp32.pth"
+    best_main_path = run_dir / f"{run_name}.best_main_ema_fp32.pth"
+    best_anneal_path = run_dir / f"{run_name}.best_anneal_ema_fp32.pth"
     hist_path = run_dir / f"{run_name}.train_history.json"
 
     if resume and best_path.is_file() and hist_path.is_file():
@@ -711,6 +716,11 @@ def train_recipe_v2(
                 "best_ema_pth": best_ema_path if best_ema_path.is_file() else best_path,
                 "best_val_fp32": float(saved_hist["best_val_fp32"]),
                 "best_epoch": int(saved_hist.get("best_epoch", 0)),
+                "best_main_acc": saved_hist.get("best_main_acc", float(saved_hist["best_val_fp32"])),
+                "best_main_epoch": saved_hist.get("best_main_epoch", int(saved_hist.get("best_epoch", 0))),
+                "best_anneal_acc": saved_hist.get("best_anneal_acc"),
+                "best_anneal_epoch": saved_hist.get("best_anneal_epoch"),
+                "selected_fp32_stage": saved_hist.get("selected_fp32_stage", "main"),
                 "early_stopped": bool(saved_hist.get("early_stopped", False)),
                 "stop_epoch": saved_hist.get("stop_epoch"),
                 "anneal_start_epoch": saved_hist.get("anneal_start_epoch"),
@@ -726,10 +736,18 @@ def train_recipe_v2(
     best_stop_acc = -1.0
     best_epoch = 0
     best_state = _clone_state(ema.ema.state_dict())
+    best_main_acc = -1.0
+    best_main_epoch = 0
+    best_main_state = _clone_state(ema.ema.state_dict())
+    best_anneal_acc = -1.0
+    best_anneal_epoch = 0
+    best_anneal_state: dict[str, torch.Tensor] | None = None
+    selected_fp32_stage = "main"
     elapsed_prev = 0.0
     epochs_no_improve = 0
     anneal_start_epoch = (epochs - anneal_epochs + 1) if anneal_epochs > 0 else epochs + 1
     anneal_lr0: float | None = None
+    anneal_handoff_done = False
     end_epoch = int(epochs)
     early_stopped = False
     stop_epoch: int | None = None
@@ -757,12 +775,18 @@ def train_recipe_v2(
             best_acc = float(ck.get("best_ema_acc", ck.get("best_acc", -1.0)))
             best_stop_acc = float(ck.get("best_stop_acc", best_acc))
             best_epoch = int(ck.get("best_epoch", 0))
+            best_main_acc = float(ck["best_main_acc"]) if ck.get("best_main_acc") is not None else best_acc
+            best_main_epoch = int(ck["best_main_epoch"]) if ck.get("best_main_epoch") is not None else best_epoch
+            best_anneal_acc = float(ck["best_anneal_acc"]) if ck.get("best_anneal_acc") is not None else -1.0
+            best_anneal_epoch = int(ck["best_anneal_epoch"]) if ck.get("best_anneal_epoch") is not None else 0
+            selected_fp32_stage = str(ck.get("selected_fp32_stage", "main"))
             epochs_no_improve = int(ck.get("epochs_no_improve", 0))
             stage = str(ck.get("stage", "main"))
             if ck.get("anneal_start_epoch") is not None:
                 anneal_start_epoch = int(ck["anneal_start_epoch"])
             if ck.get("anneal_lr0") is not None:
                 anneal_lr0 = float(ck["anneal_lr0"])
+            anneal_handoff_done = bool(ck.get("anneal_handoff_done", anneal_lr0 is not None))
             end_epoch = int(ck.get("end_epoch", end_epoch))
             early_stopped = bool(ck.get("early_stopped", False))
             stop_epoch = ck.get("stop_epoch")
@@ -773,6 +797,12 @@ def train_recipe_v2(
                 best_state = ck["best_state"]
             else:
                 best_state = _clone_state(ema.ema.state_dict())
+            if best_main_path.is_file():
+                best_main_state = torch.load(best_main_path, map_location="cpu", weights_only=True)["state_dict"]
+            else:
+                best_main_state = best_state
+            if best_anneal_path.is_file():
+                best_anneal_state = torch.load(best_anneal_path, map_location="cpu", weights_only=True)["state_dict"]
             emit(
                 f"[{run_name}] Resuming from epoch {start_ep}/{end_epoch} stage={stage} "
                 f"(best_ema={best_acc:.2%} @ep{best_epoch})"
@@ -796,10 +826,16 @@ def train_recipe_v2(
             "scaler": scaler.state_dict(),
             "anneal_start_epoch": anneal_start_epoch,
             "anneal_lr0": anneal_lr0,
+            "anneal_handoff_done": anneal_handoff_done,
             "end_epoch": end_epoch,
             "best_ema_acc": best_acc,
             "best_stop_acc": best_stop_acc,
             "best_epoch": best_epoch,
+            "best_main_acc": best_main_acc,
+            "best_main_epoch": best_main_epoch,
+            "best_anneal_acc": best_anneal_acc if best_anneal_acc >= 0.0 else None,
+            "best_anneal_epoch": best_anneal_epoch if best_anneal_acc >= 0.0 else None,
+            "selected_fp32_stage": selected_fp32_stage,
             "epochs_no_improve": epochs_no_improve,
             "early_stopped": early_stopped,
             "stop_epoch": stop_epoch,
@@ -808,20 +844,37 @@ def train_recipe_v2(
             "rng": capture_rng_state(gen, np_rng, dev),
         }
 
-    def _save_best() -> None:
+    def _save_state_file(path: Path, sd: dict[str, torch.Tensor], acc_val: float, ep_val: int, stg: str) -> None:
         payload = {
             "cfg": cfg_eff,
-            "state_dict": best_state,
-            "best_ema_acc": best_acc,
-            "best_epoch": best_epoch,
+            "state_dict": sd,
+            "best_ema_acc": float(acc_val),
+            "best_epoch": int(ep_val),
+            "selected_fp32_stage": stg,
+            "best_main_acc": float(best_main_acc) if best_main_acc >= 0.0 else None,
+            "best_anneal_acc": float(best_anneal_acc) if best_anneal_acc >= 0.0 else None,
         }
-        atomic_torch_save(payload, best_ema_path)
-        atomic_torch_save(payload, best_path)
+        atomic_torch_save(payload, path)
+
+    def _save_best() -> None:
+        _save_state_file(best_ema_path, best_state, best_acc, best_epoch, selected_fp32_stage)
+        _save_state_file(best_path, best_state, best_acc, best_epoch, selected_fp32_stage)
 
     t0 = time.monotonic() - elapsed_prev
     ep = start_ep
     while ep <= end_epoch:
         in_anneal = anneal_epochs > 0 and ep >= anneal_start_epoch
+        if in_anneal and not anneal_handoff_done:
+            if best_main_acc >= 0.0:
+                model.load_state_dict(best_main_state)
+                ema.ema.load_state_dict(best_main_state)
+                opt.state.clear()
+            anneal_lr0 = float(anneal_lr)
+            anneal_handoff_done = True
+            emit(
+                f"[{run_name}] Entering annealing at ep {ep}: reloaded best [main] EMA={best_main_acc:.2%}@{best_main_epoch}, "
+                f"cosine LR {anneal_lr0:.2e} -> {eta_min:.2e} over {anneal_epochs} epochs."
+            )
         stage = "anneal" if in_anneal else "main"
         aug = aug_clean if in_anneal else aug_main
         if anneal_lr0 is not None:
@@ -890,10 +943,22 @@ def train_recipe_v2(
                     "elapsed_s": round(elapsed_s, 1),
                 }
             )
+            if stage == "main" and acc > best_main_acc:
+                best_main_acc = acc
+                best_main_epoch = ep
+                best_main_state = _clone_state(ema.ema.state_dict())
+                _save_state_file(best_main_path, best_main_state, best_main_acc, best_main_epoch, "main")
+            elif stage == "anneal" and acc > best_anneal_acc:
+                best_anneal_acc = acc
+                best_anneal_epoch = ep
+                best_anneal_state = _clone_state(ema.ema.state_dict())
+                _save_state_file(best_anneal_path, best_anneal_state, best_anneal_acc, best_anneal_epoch, "anneal")
+
             if acc > best_acc:
                 best_acc = acc
                 best_epoch = ep
                 best_state = _clone_state(ema.ema.state_dict())
+                selected_fp32_stage = stage
                 new_best = True
 
             if best_stop_acc < 0.0:
@@ -935,12 +1000,13 @@ def train_recipe_v2(
                 f"[{run_name}] Early stop at ep {ep} (no EMA gain >= {early_stop_min_delta} over "
                 f"{best_stop_acc:.4f} for {epochs_no_improve} epochs). Reloading best EMA@{best_epoch} and entering annealing."
             )
-            model.load_state_dict(best_state)
-            ema.ema.load_state_dict(best_state)
+            model.load_state_dict(best_main_state if best_main_acc >= 0.0 else best_state)
+            ema.ema.load_state_dict(best_main_state if best_main_acc >= 0.0 else best_state)
             opt.state.clear()
             epochs_no_improve = 0
             if anneal_epochs > 0:
-                anneal_lr0 = max(5e-3, cur_lr)
+                anneal_lr0 = float(anneal_lr)
+                anneal_handoff_done = True
                 anneal_start_epoch = ep + 1
                 end_epoch = ep + anneal_epochs
             else:
@@ -956,6 +1022,25 @@ def train_recipe_v2(
         ep += 1
 
     total_elapsed = time.monotonic() - t0
+    if anneal_epochs > 0 and best_anneal_state is not None and best_anneal_acc >= 0.0:
+        if prefer_annealed_checkpoint and best_anneal_acc >= best_main_acc - float(anneal_max_drop):
+            best_state = best_anneal_state
+            best_acc = best_anneal_acc
+            best_epoch = best_anneal_epoch
+            selected_fp32_stage = "anneal"
+        elif best_anneal_acc > best_main_acc:
+            best_state = best_anneal_state
+            best_acc = best_anneal_acc
+            best_epoch = best_anneal_epoch
+            selected_fp32_stage = "anneal"
+        else:
+            best_state = best_main_state
+            best_acc = best_main_acc
+            best_epoch = best_main_epoch
+            selected_fp32_stage = "main"
+    else:
+        selected_fp32_stage = "main"
+
     stage = final_stage
     _save_best()
     atomic_torch_save(_build_ckpt(end_epoch, total_elapsed), ckpt_path)
@@ -967,6 +1052,11 @@ def train_recipe_v2(
         "completed": True,
         "best_val_fp32": float(best_acc),
         "best_epoch": int(best_epoch),
+        "best_main_acc": float(best_main_acc) if best_main_acc >= 0.0 else None,
+        "best_main_epoch": int(best_main_epoch) if best_main_acc >= 0.0 else None,
+        "best_anneal_acc": float(best_anneal_acc) if best_anneal_acc >= 0.0 else None,
+        "best_anneal_epoch": int(best_anneal_epoch) if best_anneal_acc >= 0.0 else None,
+        "selected_fp32_stage": selected_fp32_stage,
         "early_stopped": bool(early_stopped),
         "stop_epoch": stop_epoch,
         "anneal_start_epoch": anneal_start_epoch if anneal_epochs > 0 else None,
@@ -980,6 +1070,11 @@ def train_recipe_v2(
         "best_ema_pth": best_ema_path,
         "best_val_fp32": float(best_acc),
         "best_epoch": int(best_epoch),
+        "best_main_acc": float(best_main_acc) if best_main_acc >= 0.0 else None,
+        "best_main_epoch": int(best_main_epoch) if best_main_acc >= 0.0 else None,
+        "best_anneal_acc": float(best_anneal_acc) if best_anneal_acc >= 0.0 else None,
+        "best_anneal_epoch": int(best_anneal_epoch) if best_anneal_acc >= 0.0 else None,
+        "selected_fp32_stage": selected_fp32_stage,
         "early_stopped": bool(early_stopped),
         "stop_epoch": stop_epoch,
         "anneal_start_epoch": anneal_start_epoch if anneal_epochs > 0 else None,
