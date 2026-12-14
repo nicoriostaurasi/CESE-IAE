@@ -468,11 +468,12 @@ def test_phase4_notebook_two_stage_toggles_and_empty_outputs():
 
     sec5 = by_id["sec-5-config-code"]["source"]
     assert "PREFER_ANNEALED_CHECKPOINT = False" in sec5
-    assert "QAT_STAGE1_UNFROZEN_EPOCHS = 8" in sec5
+    assert "QAT_TWO_STAGE = False" in sec5
+    assert "QAT_STAGE1_UNFROZEN_EPOCHS = 5 if QAT_TWO_STAGE else 0" in sec5
 
     sec11 = by_id["sec-11-diag-ablation-code"]["source"]
     for needle in (
-        'ABLATION_VARIANTS = ["QAT-D", "QAT-E", "QAT-F"]',
+        'ABLATION_VARIANTS = ["QAT-G", "QAT-H", "QAT-I"]',
         "FORCE_DIAG = False",
         "FORCE_VARIANTS = False",
         "PROMOTE_IF_GATE_OK = True",

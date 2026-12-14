@@ -212,10 +212,11 @@ def test_notebook_fresh_fp32_defaults_and_empty_outputs():
         "WD_FC_MULT = 2.0",
         "PREFER_ANNEALED_CHECKPOINT = False",
         "RUN_CLE = True",
-        "QAT_STAGE1_UNFROZEN_EPOCHS = 8",
+        "QAT_TWO_STAGE = False",
+        "QAT_STAGE1_UNFROZEN_EPOCHS = 5 if QAT_TWO_STAGE else 0",
         "QAT_SELF_KD_ALPHA = 0.80",
         "KURE_LAMBDA = 0.0",
-        "QAT_ACT_OVERFLOW_LAMBDA = 1e-3",
+        "QAT_ACT_OVERFLOW_LAMBDA = 0.0",
         "wd_fc_mult=WD_FC_MULT",
         "qat_act_overflow_lambda=QAT_ACT_OVERFLOW_LAMBDA",
     ):

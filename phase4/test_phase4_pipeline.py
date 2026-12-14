@@ -1,0 +1,403 @@
+"""Deterministic CPU regression tests for Phase 4 PoT-QAT parity, unwrap equivalence, and cache fingerprints.
+
+Can be executed via `pytest phase4/test_phase4_pipeline.py` or
+`PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase4.test_phase4_pipeline`.
+Strictly complies with Rule 1 (never reads the CIFAR-100 `test` split).
+"""
+
+from __future__ import annotations
+
+import math
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+from typing import Any
+
+try:
+    import pytest
+except ImportError:  # pragma: no cover - allows standalone `python -m phase4.test_phase4_pipeline`
+    pytest = None
+
+import json
+import torch
+import torch.nn as nn
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+REFERENCIAS_DIR = REPO_ROOT / "referencias"
+for _p in (str(REFERENCIAS_DIR), str(REPO_ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import evaluar
+from phase2.models import build_model_from_cfg, export_onnx_safe, fuse_model
+from phase4 import colab_runner, quant_hardening
+from phase4.quant_hardening import (
+    PoTQuantAct,
+    PoTQuantConv2d,
+    PoTQuantLinear,
+    PoTQuantPool,
+    PoTQuantResidualBlock,
+    apply_cle_auto,
+    calibrate_pot_qat_esp_ppq,
+    compute_pot_scale_esp_ppq,
+    run_pot_qat,
+    unwrap_pot_qat,
+    wrap_pot_qat,
+)
+
+EXPECTED_DB14855_FP32_FINGERPRINT = "820dac8467db8bfafa28a9f02ee73728086f0011c17268a21781d789ada740d6"
+
+
+def _parametrize(argname: str, values: list[Any]):
+    if pytest is not None:
+        return pytest.mark.parametrize(argname, values)
+    return lambda fn: fn
+
+
+def _dws_maxpool_cfg() -> dict[str, Any]:
+    return {
+        "stem": [8, "conv_s1_maxpool"],
+        "act": "relu",
+        "stages": [
+            ["qarep", 12, 1, 1],
+            ["dws", 16, 1, 2],
+            ["dws", 24, 1, 2, {"se": False}],
+        ],
+        "head": None,
+    }
+
+
+def _basic_res_cfg() -> dict[str, Any]:
+    return {
+        "stem": [8, "conv_s1"],
+        "act": "relu",
+        "stages": [
+            ["basic", 8, 1, 1],
+            ["basic", 16, 1, 2],
+        ],
+        "head": None,
+    }
+
+
+def _synth(n: int = 32, seed: int = 7) -> tuple[torch.Tensor, torch.Tensor]:
+    g = torch.Generator().manual_seed(seed)
+    x = torch.randn(n, 3, 32, 32, generator=g)
+    y = torch.randint(0, 100, (n,), generator=g)
+    return x, y
+
+
+@_parametrize("cfg_fn", [_dws_maxpool_cfg, _basic_res_cfg])
+def test_epoch0_esp_ppq_bit_exact_parity_and_guardrail(cfg_fn, tmp_path):
+    """Epoch-0 FakeQ initialized from esp-ppq matches TorchExecutor logits and enforces parity guardrail."""
+    try:
+        from esp_ppq.executor import TorchExecutor
+    except ImportError as exc:
+        if pytest is not None:
+            pytest.skip(f"esp_ppq unavailable: {exc}")
+        raise
+
+    evaluar.fijar_hashseed()
+    torch.manual_seed(42)
+    raw = build_model_from_cfg(cfg_fn())
+    # Give non-zero biases and boundary-sensitive weights to stress 20-bit bias + 127.5 divisor parity.
+    with torch.no_grad():
+        for mod in raw.modules():
+            if isinstance(mod, nn.Conv2d):
+                mod.weight.mul_(1.5)
+            elif isinstance(mod, nn.BatchNorm2d):
+                mod.bias.normal_(0.0, 0.4)
+                mod.running_mean.normal_(0.0, 0.2)
+            elif isinstance(mod, nn.Linear):
+                mod.bias.normal_(0.0, 0.5)
+
+    fused, _ = fuse_model(raw, verify=True, tol=1e-5)
+    cle_m, _, _ = apply_cle_auto(fused, tol=1e-5)
+    x_cal, _ = _synth(64, seed=11)
+    x_ev, y_ev = _synth(32, seed=29)
+
+    onnx_p = tmp_path / "m.onnx"
+    espdl_p = tmp_path / "m.espdl"
+    export_onnx_safe(cle_m, onnx_p)
+    calib = [x_cal[i : i + 32] for i in range(0, len(x_cal), 32)]
+    with evaluar.silencio(True):
+        graph = evaluar.cuantizar(onnx_p, espdl_p, calib, "cpu")
+    esp_json = espdl_p.with_suffix(".json")
+
+    ex = TorchExecutor(graph=graph, device="cpu")
+    ppq_logits = ex.forward(inputs=x_ev)[0]
+    acc_ppq = float((ppq_logits.argmax(1) == y_ev).float().mean().item())
+
+    qat_m = wrap_pot_qat(cle_m, quantize_aux_ops=True)
+    matched = calibrate_pot_qat_esp_ppq(qat_m, x_cal, esp_ppq_json_path=esp_json)
+    assert matched > 0
+    qat_m.eval()
+    with torch.no_grad():
+        fq_logits = qat_m(x_ev)
+
+    max_diff = float((fq_logits - ppq_logits).abs().max().item())
+    top1_agree = float((fq_logits.argmax(1) == ppq_logits.argmax(1)).float().mean().item())
+    assert max_diff < 1e-4, f"Expected bit-exact FakeQ vs esp-ppq parity, got max_diff={max_diff}"
+    assert top1_agree == 1.0
+
+    # Weight scale uses divisor=127.5 with ceiling guard so boundary weight stays exact.
+    boundary_w = torch.tensor(127.2 * 0.015625)
+    b_scale = float(compute_pot_scale_esp_ppq(boundary_w, divisor=127.5).item())
+    assert math.isclose(b_scale, 0.015625, rel_tol=1e-6)
+
+    # Guardrail passes when PTQ-0 matches FakeQ Epoch 0, and fails in strict mode when mismatch > 1.5 pp.
+    xtr, ytr = _synth(16, seed=3)
+    _, info_ok = run_pot_qat(
+        cle_m,
+        xtr,
+        ytr,
+        x_ev,
+        y_ev,
+        x_calib=x_cal,
+        epochs=1,
+        bs=16,
+        warmup_epochs=0,
+        quantize_aux_ops=True,
+        calib_mode="esp_ppq",
+        esp_ppq_json_path=esp_json,
+        ptq0_int8_acc=acc_ppq,
+        strict_ep0_parity=True,
+        log=lambda _m: None,
+    )
+    assert info_ok["ep0_parity_ok"] is True
+    assert abs(info_ok["ep0_parity_delta_pp"]) <= 1.5
+
+    raised = False
+    try:
+        run_pot_qat(
+            cle_m,
+            xtr,
+            ytr,
+            x_ev,
+            y_ev,
+            x_calib=x_cal,
+            epochs=1,
+            bs=16,
+            warmup_epochs=0,
+            quantize_aux_ops=True,
+            calib_mode="esp_ppq",
+            esp_ppq_json_path=esp_json,
+            ptq0_int8_acc=max(0.0, acc_ppq - 0.10),
+            strict_ep0_parity=True,
+            log=lambda _m: None,
+        )
+    except RuntimeError as exc:
+        if "parity mismatch" in str(exc):
+            raised = True
+    assert raised, "Expected RuntimeError on strict Epoch-0 parity mismatch > 1.5 pp"
+
+
+def test_unwrap_pot_qat_exact_equivalence_and_stage2_ep0_floor(monkeypatch):
+    """Unwrap preserves exact weights, and two-stage Stage-2 best=ep0 restores untouched Epoch-0 weights."""
+    torch.manual_seed(0)
+    fused, _ = fuse_model(build_model_from_cfg(_basic_res_cfg()), verify=False)
+    xtr, ytr = _synth(16, seed=5)
+    xva, yva = _synth(16, seed=13)
+    orig_sd = {k: v.detach().cpu().clone() for k, v in fused.state_dict().items()}
+
+    wrapped = wrap_pot_qat(fused, quantize_aux_ops=True)
+    plain = unwrap_pot_qat(wrapped)
+    for mod in plain.modules():
+        assert not isinstance(mod, (PoTQuantAct, PoTQuantPool, PoTQuantResidualBlock, PoTQuantConv2d, PoTQuantLinear))
+        assert len(mod._forward_hooks) == 0
+    for k, v in orig_sd.items():
+        assert torch.equal(plain.state_dict()[k], v)
+
+    # Simulate Bug B: Stage 1 degrades accuracy so acc_s2_ep0 < acc_ep0 and Stage 2 never improves.
+    call_idx = {"n": 0}
+    orig_eval = quant_hardening._eval_acc
+
+    def fake_eval_acc(model, x, y, bs=512):
+        call_idx["n"] += 1
+        n = call_idx["n"]
+        if n == 1:
+            return 0.70  # Epoch 0 FakeQ on untouched weights
+        if n in (2, 3):
+            return 0.65  # Stage 1 degrades model
+        if n == 4:
+            return 0.62  # Recalibrated Stage-2 ep0 < Epoch-0 floor 0.70
+        if n <= 6:
+            return 0.60  # Stage-2 training epochs < 0.70
+        return orig_eval(model, x, y, bs=bs)
+
+    monkeypatch.setattr(quant_hardening, "_eval_acc", fake_eval_acc)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        jpath = Path(tmp) / "recalib.json"
+        jpath.write_text(json.dumps({"configs": {}, "values": {}}), encoding="utf-8")
+
+        def ok_recalib_cb(_s1_mod: nn.Module) -> Path:
+            return jpath
+
+        monkeypatch.setattr(
+            quant_hardening,
+            "apply_esp_ppq_scales",
+            lambda qm, _sm: len(quant_hardening.iter_pot_observers(qm)),
+        )
+        unwrapped, info = run_pot_qat(
+            fused,
+            xtr,
+            ytr,
+            xva,
+            yva,
+            x_calib=xva,
+            epochs=1,
+            bs=8,
+            lr=1e-3,
+            warmup_epochs=0,
+            quantize_aux_ops=True,
+            calib_mode="abs_max",
+            stage1_unfrozen_epochs=1,
+            stage1_lr=1e-3,
+            recalibrate_callback=ok_recalib_cb,
+            log=lambda _m: None,
+        )
+
+    assert info["best_epoch"] == 0
+    assert info["best_branch"] == "ep0"
+    assert info["floor_preserved"] is True
+    assert str(next(unwrapped.parameters()).device) == "cpu"
+    for k, v in orig_sd.items():
+        assert torch.equal(unwrapped.state_dict()[k], v), f"Stage-1 corruption leaked into {k}!"
+
+
+def test_fp32_fingerprint_stable_vs_db14855_and_post_fingerprint_updates(tmp_path):
+    """Exact fp32_fingerprint match for exp01_c3_96_p4_long350 guarantees Colab Drive FP32 reuse."""
+    rc_base = colab_runner.RunConfig.for_spec(
+        "EXP-01-c3_96",
+        run_name="exp01_c3_96_p4_long350",
+        run_dir=tmp_path,
+        epochs=350,
+        anneal_epochs=15,
+        anneal_lr=5e-3,
+        prefer_annealed_checkpoint=False,
+        anneal_max_drop=0.003,
+        bs=128,
+        lr=0.20,
+        wd=3e-4,
+        wd_dw_mult=0.10,
+        wd_fc_mult=2.0,
+        warmup_epochs=5,
+        eta_min=1e-5,
+        ema_decay=0.999,
+        use_sgdr=False,
+        seed=42,
+        padding_mode="reflect",
+        cutout_size=8,
+        cutmix_prob=0.35,
+        cutmix_alpha=0.5,
+        trivial_aug=True,
+        trivial_aug_prob=0.5,
+        use_teacher=True,
+        kd_mode="dkd",
+        alpha=0.55,
+        T=2.9,
+        dkd_beta=2.2,
+    )
+    assert rc_base.fp32_fingerprint() == EXPECTED_DB14855_FP32_FINGERPRINT
+    assert rc_base.qat_lr == 5e-5
+    assert rc_base.qat_self_kd_alpha == 0.80
+    assert rc_base.kure_lambda == 0.0
+    assert rc_base.qat_act_overflow_lambda == 0.0
+    assert rc_base.qat_stage1_unfrozen_epochs == 0
+
+    post_base = rc_base.post_fingerprint("deadbeef", git_sha="db14855")
+    for override in (
+        {"qat_lr": 1e-4},
+        {"qat_self_kd_alpha": 0.75},
+        {"qat_stage1_unfrozen_epochs": 5},
+        {"qat_act_overflow_lambda": 1e-3},
+        {"run_cle": False},
+    ):
+        rc_alt = colab_runner.RunConfig.for_spec(
+            "EXP-01-c3_96",
+            run_name="exp01_c3_96_p4_long350",
+            run_dir=tmp_path,
+            epochs=350,
+            anneal_epochs=15,
+            anneal_lr=5e-3,
+            prefer_annealed_checkpoint=False,
+            anneal_max_drop=0.003,
+            bs=128,
+            lr=0.20,
+            wd=3e-4,
+            wd_dw_mult=0.10,
+            wd_fc_mult=2.0,
+            warmup_epochs=5,
+            eta_min=1e-5,
+            ema_decay=0.999,
+            use_sgdr=False,
+            seed=42,
+            padding_mode="reflect",
+            cutout_size=8,
+            cutmix_prob=0.35,
+            cutmix_alpha=0.5,
+            trivial_aug=True,
+            trivial_aug_prob=0.5,
+            use_teacher=True,
+            kd_mode="dkd",
+            alpha=0.55,
+            T=2.9,
+            dkd_beta=2.2,
+            **override,
+        )
+        assert rc_alt.fp32_fingerprint() == EXPECTED_DB14855_FP32_FINGERPRINT
+        assert rc_alt.post_fingerprint("deadbeef", git_sha="db14855") != post_base
+
+
+class _MiniMonkeyPatch:
+    def __init__(self) -> None:
+        self._undo: list[tuple[Any, str, Any]] = []
+
+    def setattr(self, obj: Any, name: str, val: Any) -> None:
+        self._undo.append((obj, name, getattr(obj, name)))
+        setattr(obj, name, val)
+
+    def undo(self) -> None:
+        for obj, name, orig in reversed(self._undo):
+            setattr(obj, name, orig)
+
+
+def _run_standalone() -> int:
+    passed = 0
+    cases: list[tuple[str, Any]] = []
+    for cfg_fn in (_dws_maxpool_cfg, _basic_res_cfg):
+        def _fn(c=cfg_fn):
+            with tempfile.TemporaryDirectory() as tmp:
+                test_epoch0_esp_ppq_bit_exact_parity_and_guardrail(c, Path(tmp))
+        cases.append((f"test_epoch0_esp_ppq_bit_exact_parity_and_guardrail[{cfg_fn.__name__}]", _fn))
+
+    def _fn_unwrap():
+        mp = _MiniMonkeyPatch()
+        try:
+            test_unwrap_pot_qat_exact_equivalence_and_stage2_ep0_floor(mp)
+        finally:
+            mp.undo()
+
+    def _fn_fp():
+        with tempfile.TemporaryDirectory() as tmp:
+            test_fp32_fingerprint_stable_vs_db14855_and_post_fingerprint_updates(Path(tmp))
+
+    cases.append(("test_unwrap_pot_qat_exact_equivalence_and_stage2_ep0_floor", _fn_unwrap))
+    cases.append(("test_fp32_fingerprint_stable_vs_db14855_and_post_fingerprint_updates", _fn_fp))
+
+    for name, fn in cases:
+        try:
+            fn()
+            passed += 1
+            print(f"[PASS] {name}")
+        except Exception:  # noqa: BLE001
+            print(f"[FAIL] {name}")
+            traceback.print_exc()
+            return 1
+    print(f"All {passed}/{len(cases)} phase4 pipeline checks PASSED.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_run_standalone())

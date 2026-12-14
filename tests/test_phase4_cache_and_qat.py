@@ -162,7 +162,7 @@ def test_two_tier_fingerprints_and_force_rerun_post(tmp_path, monkeypatch):
 
     for kwargs in (
         {"run_cle": False},
-        {"qat_lr": 5e-5},
+        {"qat_lr": 1e-4},
         {"qat_freeze_act_scales": False},
         {"qat_calib_mode": "kl"},
         {"qat_self_kd_alpha": 0.85},
@@ -227,7 +227,7 @@ def test_two_tier_fingerprints_and_force_rerun_post(tmp_path, monkeypatch):
         bs=16,
         warmup_epochs=0,
         qat_epochs=1,
-        qat_lr=5e-5,
+        qat_lr=1e-4,
         use_teacher=False,
         early_stop=False,
         checkpoint_every=1,
@@ -253,7 +253,7 @@ def test_two_tier_fingerprints_and_force_rerun_post(tmp_path, monkeypatch):
         bs=16,
         warmup_epochs=0,
         qat_epochs=1,
-        qat_lr=5e-5,
+        qat_lr=1e-4,
         use_teacher=False,
         early_stop=False,
         checkpoint_every=1,
@@ -545,10 +545,11 @@ def test_phase4_notebook_structure_ast_and_section11():
     for flag in (
         'QAT_CALIB_MODE = "esp_ppq"',
         "QAT_FREEZE_ACT_SCALES = True",
-        "QAT_LR = 1e-4",
+        "QAT_LR = 5e-5",
         "QAT_SELF_KD_ALPHA = 0.80",
         "KURE_LAMBDA = 0.0",
-        "FORCE_RERUN_POST = False",
+        "FORCE_RERUN_POST = True",
+        "FORCE_RETRAIN_FP32 = False",
     ):
         assert flag in sec5
 
