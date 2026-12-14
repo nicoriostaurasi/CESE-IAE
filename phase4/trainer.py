@@ -340,28 +340,45 @@ class ModelEMA:
                 v.copy_(msd[k])
 
 
-def build_param_groups(model: nn.Module, wd: float, wd_dw_mult: float = 0.02) -> list[dict[str, Any]]:
-    dense_params, dw_params, no_wd_params = [], [], []
+def build_param_groups(
+    model: nn.Module, wd: float, wd_dw_mult: float = 0.02, wd_fc_mult: float = 1.0
+) -> list[dict[str, Any]]:
+    dense_params, dw_params, fc_params, no_wd_params = [], [], [], []
     dw_param_ids: set[int] = set()
+    fc_param_ids: set[int] = set()
     for mod in model.modules():
         if isinstance(mod, nn.Conv2d) and mod.groups > 1 and mod.groups == mod.in_channels:
             dw_param_ids.add(id(mod.weight))
+        elif isinstance(mod, nn.Linear) and mod.weight.ndim == 2:
+            fc_param_ids.add(id(mod.weight))
+
+    trainable_ids: list[int] = []
     for name, p in model.named_parameters():
         if not p.requires_grad:
             continue
+        trainable_ids.append(id(p))
         if p.ndim <= 1 or name.endswith(".bias"):
             no_wd_params.append(p)
+        elif id(p) in fc_param_ids:
+            fc_params.append(p)
         elif id(p) in dw_param_ids:
             dw_params.append(p)
         else:
             dense_params.append(p)
+
     groups: list[dict[str, Any]] = []
     if dense_params:
         groups.append({"params": dense_params, "weight_decay": wd})
     if dw_params:
         groups.append({"params": dw_params, "weight_decay": wd * wd_dw_mult})
+    if fc_params:
+        groups.append({"params": fc_params, "weight_decay": wd * wd_fc_mult})
     if no_wd_params:
         groups.append({"params": no_wd_params, "weight_decay": 0.0})
+
+    assigned_ids = [id(p) for g in groups for p in g["params"]]
+    if len(assigned_ids) != len(set(assigned_ids)) or set(assigned_ids) != set(trainable_ids):
+        raise AssertionError("build_param_groups did not partition trainable parameters exactly once")
     return groups
 
 
@@ -616,6 +633,7 @@ def train_recipe_v2(
     lr: float = 0.20,
     wd: float = 3e-4,
     wd_dw_mult: float = 0.02,
+    wd_fc_mult: float = 1.0,
     warmup_epochs: int = 5,
     eta_min: float = 1e-5,
     ema_decay: float = 0.999,
@@ -673,7 +691,7 @@ def train_recipe_v2(
         model = build_model_from_cfg(cfg_eff)
 
     model = model.to(dev).to(memory_format=torch.channels_last)
-    param_groups = build_param_groups(model, wd=wd, wd_dw_mult=wd_dw_mult)
+    param_groups = build_param_groups(model, wd=wd, wd_dw_mult=wd_dw_mult, wd_fc_mult=wd_fc_mult)
     opt = torch.optim.SGD(param_groups, lr=lr, momentum=0.9, nesterov=True)
     scaler = _make_grad_scaler(enabled=dev.startswith("cuda"))
     ema = ModelEMA(model, decay=ema_decay)

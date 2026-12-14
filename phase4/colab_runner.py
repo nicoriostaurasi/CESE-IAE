@@ -45,7 +45,7 @@ from phase2.models import (
 from phase2.screen_arch import auto_trim_oro_cfg, screen_pytorch_module
 from phase4.diag_qat_transfer import run_diag_qat_transfer
 from phase4.eval_val import read_espdl_input_scale, run_eval_val_subprocess
-from phase4.quant_hardening import apply_cle_auto, recalibrate_with_esp_ppq, run_pot_qat
+from phase4.quant_hardening import apply_cle_auto, quiet_esp_ppq_io, recalibrate_with_esp_ppq, run_pot_qat
 from phase4.splits import load_gpu_splits
 from phase4.trainer import atomic_torch_save, atomic_write_text, load_teacher_model, train_recipe_v2
 
@@ -122,6 +122,7 @@ class RunConfig:
     lr: float = 0.20
     wd: float = 3e-4
     wd_dw_mult: float = 0.02
+    wd_fc_mult: float = 1.0
     warmup_epochs: int = 5
     eta_min: float = 1e-5
     ema_decay: float = 0.999
@@ -162,6 +163,7 @@ class RunConfig:
     qat_self_kd_alpha: float = 0.75
     qat_self_kd_T: float = 3.0
     kure_lambda: float = 0.0
+    qat_act_overflow_lambda: float = 0.0
     qat_select_best_mode: str = "max_raw_ema"
     qat_stage1_unfrozen_epochs: int = 0
     qat_stage1_lr: float = 1e-4
@@ -231,6 +233,7 @@ class RunConfig:
             "lr": float(self.lr),
             "wd": float(self.wd),
             "wd_dw_mult": float(self.wd_dw_mult),
+            "wd_fc_mult": float(self.wd_fc_mult),
             "warmup_epochs": int(self.warmup_epochs),
             "eta_min": float(self.eta_min),
             "ema_decay": float(self.ema_decay),
@@ -274,6 +277,7 @@ class RunConfig:
             "qat_self_kd_alpha": float(self.qat_self_kd_alpha),
             "qat_self_kd_T": float(self.qat_self_kd_T),
             "kure_lambda": float(self.kure_lambda),
+            "qat_act_overflow_lambda": float(self.qat_act_overflow_lambda),
             "qat_select_best_mode": self.qat_select_best_mode,
             "qat_stage1_unfrozen_epochs": int(self.qat_stage1_unfrozen_epochs),
         }
@@ -561,6 +565,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         lr=rc.lr,
         wd=rc.wd,
         wd_dw_mult=rc.wd_dw_mult,
+        wd_fc_mult=rc.wd_fc_mult,
         warmup_epochs=rc.warmup_epochs,
         eta_min=rc.eta_min,
         ema_decay=rc.ema_decay,
@@ -681,9 +686,10 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
             recalib_cb = None
             if rc.qat_stage1_unfrozen_epochs > 0:
                 def _recalib_cb(s1_mod: torch.nn.Module) -> Path:
-                    return recalibrate_with_esp_ppq(
-                        s1_mod, xcal, run_dir / "recalib_tmp", tag=f"{name}_s1_recalib"
-                    )
+                    with quiet_esp_ppq_io():
+                        return recalibrate_with_esp_ppq(
+                            s1_mod, xcal, run_dir / "recalib_tmp", tag=f"{name}_s1_recalib"
+                        )
                 recalib_cb = _recalib_cb
             qat_m, qat_info = run_pot_qat(
                 cle_m,
@@ -704,6 +710,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
                 self_kd_alpha=rc.qat_self_kd_alpha,
                 self_kd_T=rc.qat_self_kd_T,
                 kure_lambda=rc.kure_lambda,
+                act_overflow_lambda=rc.qat_act_overflow_lambda,
                 qat_select_best_mode=rc.qat_select_best_mode,
                 stage1_unfrozen_epochs=rc.qat_stage1_unfrozen_epochs,
                 stage1_lr=rc.qat_stage1_lr,
@@ -765,6 +772,9 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "qat_freeze_act_scales": rc.qat_freeze_act_scales,
         "qat_self_kd_alpha": rc.qat_self_kd_alpha,
         "kure_lambda": rc.kure_lambda,
+        "qat_act_overflow_lambda": rc.qat_act_overflow_lambda,
+        "qat_max_act_overflow": qat_info.get("max_act_overflow"),
+        "qat_unwrapped_fp32_val": qat_info.get("unwrapped_pytorch_fp32_val"),
         "run_cle": rc.run_cle,
         "val_int8": src_ev["acc_int8"],
         "val_fp32": src_ev.get("acc_float"),
@@ -1191,7 +1201,8 @@ def run_qat_ablation_suite(
         recalib_cb = None
         if s1_ep > 0:
             def _recalib(s1_mod: torch.nn.Module, _tag: str = tag) -> Path:
-                return recalibrate_with_esp_ppq(s1_mod, sp_loc["xcal"], ab_dir / "recalib_tmp", tag=f"{name}_{_tag}_s1")
+                with quiet_esp_ppq_io():
+                    return recalibrate_with_esp_ppq(s1_mod, sp_loc["xcal"], ab_dir / "recalib_tmp", tag=f"{name}_{_tag}_s1")
             recalib_cb = _recalib
 
         qat_m, qat_info = run_pot_qat(
@@ -1213,6 +1224,7 @@ def run_qat_ablation_suite(
             self_kd_alpha=float(spec["self_kd_alpha"]),
             self_kd_T=run_cfg.qat_self_kd_T,
             kure_lambda=float(spec["kure_lambda"]),
+            act_overflow_lambda=run_cfg.qat_act_overflow_lambda,
             qat_select_best_mode=run_cfg.qat_select_best_mode,
             stage1_unfrozen_epochs=s1_ep,
             stage1_lr=float(spec["stage1_lr"]),
@@ -1336,6 +1348,8 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--qat-calib-mode", default="esp_ppq", choices=["esp_ppq", "kl", "abs_max"])
     ap.add_argument("--qat-self-kd-alpha", type=float, default=0.75)
     ap.add_argument("--kure-lambda", type=float, default=0.0)
+    ap.add_argument("--wd-fc-mult", type=float, default=1.0)
+    ap.add_argument("--qat-act-overflow-lambda", type=float, default=0.0)
     ap.add_argument("--qat-stage1-unfrozen-epochs", type=int, default=0)
     ap.add_argument("--no-freeze-act-scales", action="store_true")
     ap.add_argument("--no-cle", action="store_true")
@@ -1369,11 +1383,13 @@ def main() -> int:
         early_stop_patience=a.early_stop_patience,
         checkpoint_every=a.checkpoint_every,
         run_cle=not a.no_cle,
+        wd_fc_mult=a.wd_fc_mult,
         qat_epochs=a.qat_epochs,
         qat_lr=a.qat_lr,
         qat_calib_mode=a.qat_calib_mode,
         qat_self_kd_alpha=a.qat_self_kd_alpha,
         kure_lambda=a.kure_lambda,
+        qat_act_overflow_lambda=a.qat_act_overflow_lambda,
         qat_stage1_unfrozen_epochs=a.qat_stage1_unfrozen_epochs,
         qat_freeze_act_scales=not a.no_freeze_act_scales,
         run_pot_qat=not a.no_qat,

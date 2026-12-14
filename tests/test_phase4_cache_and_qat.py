@@ -546,7 +546,7 @@ def test_phase4_notebook_structure_ast_and_section11():
         'QAT_CALIB_MODE = "esp_ppq"',
         "QAT_FREEZE_ACT_SCALES = True",
         "QAT_LR = 1e-4",
-        "QAT_SELF_KD_ALPHA = 0.75",
+        "QAT_SELF_KD_ALPHA = 0.80",
         "KURE_LAMBDA = 0.0",
         "FORCE_RERUN_POST = False",
     ):

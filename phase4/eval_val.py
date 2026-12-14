@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -110,19 +112,29 @@ def evaluate_on_val(
     with tempfile.TemporaryDirectory() as tmp:
         ruta_simpl = Path(tmp) / "simpl.onnx"
         onnx.save(modelo, str(ruta_simpl))
-        with evaluar.silencio(not verbose):
-            graph = evaluar.cuantizar(ruta_simpl, ruta_espdl, calib, device)
-            res["pesos_bytes"] = int(ruta_espdl.stat().st_size)
-            res["pesos_kib"] = round(res["pesos_bytes"] / 1024.0, 2)
-            res["acc_int8"] = float(evaluar.accuracy_ppq(graph, xv_eval, yv_eval, device))
-            if not sin_float:
-                res["acc_float"] = float(evaluar.accuracy_float(ruta_simpl, xv_eval, yv_eval))
+        quiet_ctx = contextlib.nullcontext() if verbose else contextlib.ExitStack()
+        if not verbose:
+            quiet_ctx.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            quiet_ctx.enter_context(contextlib.redirect_stderr(io.StringIO()))
+        with quiet_ctx:
+            with evaluar.silencio(not verbose):
+                graph = evaluar.cuantizar(ruta_simpl, ruta_espdl, calib, device)
+                res["pesos_bytes"] = int(ruta_espdl.stat().st_size)
+                res["pesos_kib"] = round(res["pesos_bytes"] / 1024.0, 2)
+                res["acc_int8"] = float(evaluar.accuracy_ppq(graph, xv_eval, yv_eval, device))
+                if not sin_float:
+                    res["acc_float"] = float(evaluar.accuracy_float(ruta_simpl, xv_eval, yv_eval))
 
         if error_report:
             if verbose:
                 print("\n--- Per-Layer Quantization Error Report (val[:512]) ---", flush=True)
-            with evaluar.silencio(not verbose):
-                res["layer_errors"] = run_error_report(graph, calib, device, verbose=verbose)
+            err_ctx = contextlib.nullcontext() if verbose else contextlib.ExitStack()
+            if not verbose:
+                err_ctx.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                err_ctx.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            with err_ctx:
+                with evaluar.silencio(not verbose):
+                    res["layer_errors"] = run_error_report(graph, calib, device, verbose=verbose)
 
     if "acc_float" in res:
         res["drop_fp32_int8_pp"] = round(100.0 * (res["acc_float"] - res["acc_int8"]), 3)

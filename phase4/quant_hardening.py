@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import math
 import random
@@ -60,8 +62,15 @@ class _PoTObserverMixin:
         self.register_buffer("initialized", torch.tensor(False))
         self.calibrating = False
         self.freeze_scales = False
+        self.track_overflow = False
+        self._last_overflow: torch.Tensor | None = None
         self._kl_hist: torch.Tensor | None = None
         self._kl_amax: float = 4.0
+
+    def _record_overflow(self, x: torch.Tensor, scale: torch.Tensor) -> None:
+        if self.track_overflow and self.training and not self.calibrating:
+            limit = 127.0 * scale.detach()
+            self._last_overflow = torch.mean(F.relu(x.abs() - limit) ** 2)
 
     def begin_calibration(self) -> None:
         self.initialized.fill_(False)
@@ -103,7 +112,9 @@ class PoTQuantAct(_PoTObserverMixin, nn.Module):
         self._observe(y)
         if self.calibrating:
             return y
-        return pot_round_half_up_ste(y, compute_pot_scale(self.act_max))
+        scale = compute_pot_scale(self.act_max)
+        self._record_overflow(y, scale)
+        return pot_round_half_up_ste(y, scale)
 
 
 class PoTQuantPool(nn.Module):
@@ -131,7 +142,9 @@ class PoTQuantConv2d(_PoTObserverMixin, nn.Module):
             return self.conv(x)
         with torch.no_grad():
             w_max = self.conv.weight.detach().abs().max().clamp(min=1e-6)
-        x_q = pot_round_half_up_ste(x, compute_pot_scale(self.act_max))
+        act_scale = compute_pot_scale(self.act_max)
+        self._record_overflow(x, act_scale)
+        x_q = pot_round_half_up_ste(x, act_scale)
         w_q = pot_round_half_up_ste(self.conv.weight, compute_pot_scale(w_max))
         return F.conv2d(
             x_q,
@@ -158,7 +171,9 @@ class PoTQuantLinear(_PoTObserverMixin, nn.Module):
         else:
             with torch.no_grad():
                 w_max = self.linear.weight.detach().abs().max().clamp(min=1e-6)
-            x_q = pot_round_half_up_ste(x, compute_pot_scale(self.act_max))
+            act_scale = compute_pot_scale(self.act_max)
+            self._record_overflow(x, act_scale)
+            x_q = pot_round_half_up_ste(x, act_scale)
             w_q = pot_round_half_up_ste(self.linear.weight, compute_pot_scale(w_max))
             y = F.linear(x_q, w_q, self.linear.bias)
         return self.out_q(y) if self.out_q is not None else y
@@ -205,6 +220,8 @@ class PoTQuantResidualBlock(nn.Module):
             added = main + skip
         else:
             shared_scale = compute_pot_scale(torch.maximum(self.main_q.act_max, self.skip_q.act_max))
+            self.main_q._record_overflow(main, shared_scale)
+            self.skip_q._record_overflow(skip, shared_scale)
             added = pot_round_half_up_ste(main, shared_scale) + pot_round_half_up_ste(skip, shared_scale)
         out = act(added) if act is not None else added
         return self.out_q(out)
@@ -263,6 +280,35 @@ def unwrap_pot_qat(qat_model: nn.Module) -> nn.Module:
 
 def iter_pot_observers(model: nn.Module) -> list[_PoTObserverMixin]:
     return [mod for mod in model.modules() if isinstance(mod, _PoTObserverMixin)]
+
+
+def enable_overflow_tracking(model: nn.Module, enabled: bool) -> None:
+    """Enables or disables soft activation-overflow tracking and clears stale accumulators."""
+    for obs in iter_pot_observers(model):
+        obs.track_overflow = bool(enabled)
+        obs._last_overflow = None
+
+
+def collect_and_clear_act_overflow(model: nn.Module) -> torch.Tensor:
+    """Returns mean squared activation overflow beyond 127*scale and clears observer accumulators."""
+    terms: list[torch.Tensor] = []
+    for obs in iter_pot_observers(model):
+        if obs._last_overflow is not None:
+            terms.append(obs._last_overflow)
+        obs._last_overflow = None
+    if not terms:
+        dev = next(model.parameters()).device if any(True for _ in model.parameters()) else "cpu"
+        return torch.zeros((), device=dev)
+    return torch.stack(terms).mean()
+
+
+@contextlib.contextmanager
+def quiet_esp_ppq_io():
+    """Suppresses both Python sys.stdout/sys.stderr (Jupyter OutStream) and OS fd 1/2."""
+    buf_out, buf_err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
+        with evaluar.silencio(True):
+            yield
 
 
 @torch.no_grad()
@@ -483,7 +529,7 @@ def recalibrate_with_esp_ppq(
     onnx_p = work_dir_p / f"{tag}.onnx"
     espdl_p = work_dir_p / f"{tag}.espdl"
     export_onnx_safe(unwrapped_model, onnx_p)
-    with evaluar.silencio(True):
+    with quiet_esp_ppq_io():
         evaluar.cuantizar(onnx_p, espdl_p, calib_batches, "cpu")
     json_p = espdl_p.with_suffix(".json")
     if not json_p.is_file():
@@ -606,6 +652,7 @@ def _run_qat_stage_loop(
     self_kd_alpha: float,
     self_kd_T: float,
     kure_lambda: float,
+    act_overflow_lambda: float,
     qat_select_best_mode: str,
     padding_mode: str,
     stage_label: str,
@@ -615,58 +662,72 @@ def _run_qat_stage_loop(
     best_state: dict[str, torch.Tensor],
     history: list[dict[str, Any]],
     emit: Callable[[str], None],
-) -> tuple[float, int, str, dict[str, torch.Tensor]]:
+) -> tuple[float, int, str, dict[str, torch.Tensor], float]:
     opt = torch.optim.SGD(
         build_param_groups(qat_model, wd=weight_decay, wd_dw_mult=1.0), lr=lr, momentum=0.9, nesterov=True
     )
     ema = ModelEMA(qat_model, decay=ema_decay, copy_keys=("act_max", "initialized"))
-    for ep in range(1, epochs + 1):
-        cur_lr = lr_at_epoch(ep, epochs=epochs, lr=lr, warmup_epochs=warmup_epochs, eta_min=eta_min)
-        for g in opt.param_groups:
-            g["lr"] = cur_lr
-        qat_model.train()
-        loss_sum, n_seen = 0.0, 0
-        for xb, yb in iter_train_batches(xtr, ytr, bs, gen):
-            xb = crop_flip(xb, gen, pad=4, padding_mode=padding_mode)
-            s_out = qat_model(xb)
-            with torch.no_grad():
-                t_out = teacher_fp32(xb)
-            loss = _self_kd_logit_std(s_out, t_out, yb, alpha=self_kd_alpha, T=self_kd_T)
-            if kure_lambda > 0.0:
-                loss = loss + float(kure_lambda) * kure_loss(qat_model)
-            opt.zero_grad(set_to_none=True)
-            loss.backward()
-            if grad_clip and grad_clip > 0:
-                torch.nn.utils.clip_grad_norm_(qat_model.parameters(), grad_clip)
-            opt.step()
-            ema.update(qat_model)
-            loss_sum += float(loss.detach().item()) * xb.size(0)
-            n_seen += xb.size(0)
-        acc_raw = _eval_acc(qat_model, xva_eval, yva_eval)
-        acc_ema = _eval_acc(ema.ema, xva_eval, yva_eval)
-        history.append(
-            {
-                "epoch": ep,
-                "stage": stage_label,
-                "lr": cur_lr,
-                "train_loss": round(loss_sum / max(1, n_seen), 5),
-                "val_raw_acc": round(acc_raw, 5),
-                "val_qat_acc": round(acc_ema, 5),
-            }
-        )
-        cand_acc, cand_branch, cand_src = _select_qat_candidate(
-            qat_model, ema.ema, acc_raw, acc_ema, qat_select_best_mode
-        )
-        if cand_acc > best_acc:
-            best_acc = cand_acc
-            best_epoch = ep
-            best_branch = cand_branch
-            best_state = {k: v.detach().cpu().clone() for k, v in cand_src.state_dict().items()}
-        emit(
-            f"[pot-qat:{stage_label}] ep {ep:2d}/{epochs} lr={cur_lr:.2e} loss={loss_sum / max(1, n_seen):.4f} "
-            f"| val[512:] raw={acc_raw:.2%} ema={acc_ema:.2%} (best={best_acc:.2%}@{best_epoch}:{best_branch})"
-        )
-    return best_acc, best_epoch, best_branch, best_state
+    track_ov = float(act_overflow_lambda) > 0.0
+    max_act_overflow = 0.0
+    enable_overflow_tracking(qat_model, False)
+    try:
+        for ep in range(1, epochs + 1):
+            cur_lr = lr_at_epoch(ep, epochs=epochs, lr=lr, warmup_epochs=warmup_epochs, eta_min=eta_min)
+            for g in opt.param_groups:
+                g["lr"] = cur_lr
+            qat_model.train()
+            if track_ov:
+                enable_overflow_tracking(qat_model, True)
+            loss_sum, n_seen = 0.0, 0
+            for xb, yb in iter_train_batches(xtr, ytr, bs, gen):
+                xb = crop_flip(xb, gen, pad=4, padding_mode=padding_mode)
+                s_out = qat_model(xb)
+                with torch.no_grad():
+                    t_out = teacher_fp32(xb)
+                loss = _self_kd_logit_std(s_out, t_out, yb, alpha=self_kd_alpha, T=self_kd_T)
+                if kure_lambda > 0.0:
+                    loss = loss + float(kure_lambda) * kure_loss(qat_model)
+                if track_ov:
+                    ov = collect_and_clear_act_overflow(qat_model)
+                    max_act_overflow = max(max_act_overflow, float(ov.detach().item()))
+                    loss = loss + float(act_overflow_lambda) * ov
+                opt.zero_grad(set_to_none=True)
+                loss.backward()
+                if grad_clip and grad_clip > 0:
+                    torch.nn.utils.clip_grad_norm_(qat_model.parameters(), grad_clip)
+                opt.step()
+                ema.update(qat_model)
+                loss_sum += float(loss.detach().item()) * xb.size(0)
+                n_seen += xb.size(0)
+            if track_ov:
+                enable_overflow_tracking(qat_model, False)
+            acc_raw = _eval_acc(qat_model, xva_eval, yva_eval)
+            acc_ema = _eval_acc(ema.ema, xva_eval, yva_eval)
+            history.append(
+                {
+                    "epoch": ep,
+                    "stage": stage_label,
+                    "lr": cur_lr,
+                    "train_loss": round(loss_sum / max(1, n_seen), 5),
+                    "val_raw_acc": round(acc_raw, 5),
+                    "val_qat_acc": round(acc_ema, 5),
+                }
+            )
+            cand_acc, cand_branch, cand_src = _select_qat_candidate(
+                qat_model, ema.ema, acc_raw, acc_ema, qat_select_best_mode
+            )
+            if cand_acc > best_acc:
+                best_acc = cand_acc
+                best_epoch = ep
+                best_branch = cand_branch
+                best_state = {k: v.detach().cpu().clone() for k, v in cand_src.state_dict().items()}
+            emit(
+                f"[pot-qat:{stage_label}] ep {ep:2d}/{epochs} lr={cur_lr:.2e} loss={loss_sum / max(1, n_seen):.4f} "
+                f"| val[512:] raw={acc_raw:.2%} ema={acc_ema:.2%} (best={best_acc:.2%}@{best_epoch}:{best_branch})"
+            )
+    finally:
+        enable_overflow_tracking(qat_model, False)
+    return best_acc, best_epoch, best_branch, best_state, max_act_overflow
 
 
 def run_pot_qat(
@@ -694,6 +755,7 @@ def run_pot_qat(
     self_kd_alpha: float = 0.75,
     self_kd_T: float = 3.0,
     kure_lambda: float = 0.0,
+    act_overflow_lambda: float = 0.0,
     qat_select_best_mode: str = "max_raw_ema",
     stage1_unfrozen_epochs: int = 0,
     stage1_lr: float = 1e-4,
@@ -701,7 +763,7 @@ def run_pot_qat(
     padding_mode: str = "reflect",
     log: Callable[[str], None] | None = None,
 ) -> tuple[nn.Module, dict[str, Any]]:
-    """Hardened ESP32-S3 PoT-QAT v2/v3 with optional two-stage `esp-ppq` scale recalibration."""
+    """Hardened ESP32-S3 PoT-QAT v2/v3 with optional two-stage `esp-ppq` recalibration and overflow penalty."""
     if calib_mode not in VALID_CALIB_MODES:
         raise ValueError(f"Unsupported calib_mode={calib_mode!r}; expected one of {VALID_CALIB_MODES}")
     if qat_select_best_mode not in VALID_SELECT_BEST_MODES:
@@ -748,17 +810,18 @@ def run_pot_qat(
     ]
     emit(
         f"[pot-qat] epoch 0 calib={calib_mode} (esp_matched={n_esp_matched}, two_stage={two_stage}, "
-        f"freeze={eff_freeze}) val[512:]={acc_ep0:.2%}"
+        f"freeze={eff_freeze}, act_ov={act_overflow_lambda}) val[512:]={acc_ep0:.2%}"
     )
 
     recalibrated_scales_matched = 0
     recalibrated_scale_changes_count = 0
+    max_act_overflow = 0.0
     if two_stage:
         for o in observers:
             o.freeze_scales = False
         s1_epochs = int(stage1_unfrozen_epochs)
         s1_wu = min(2, max(0, s1_epochs - 1))
-        _, _, _, s1_best_state = _run_qat_stage_loop(
+        _, _, _, s1_best_state, ov_s1 = _run_qat_stage_loop(
             qat_model,
             teacher_fp32,
             xtr,
@@ -777,6 +840,7 @@ def run_pot_qat(
             self_kd_alpha=self_kd_alpha,
             self_kd_T=self_kd_T,
             kure_lambda=0.0,
+            act_overflow_lambda=act_overflow_lambda,
             qat_select_best_mode=qat_select_best_mode,
             padding_mode=padding_mode,
             stage_label="stage1",
@@ -787,9 +851,11 @@ def run_pot_qat(
             history=history,
             emit=emit,
         )
+        max_act_overflow = max(max_act_overflow, ov_s1)
         qat_model.load_state_dict(s1_best_state)
         s1_unwrapped = unwrap_pot_qat(qat_model)
-        refreshed_json = Path(recalibrate_callback(s1_unwrapped))
+        with quiet_esp_ppq_io():
+            refreshed_json = Path(recalibrate_callback(s1_unwrapped))
         scales_map = extract_esp_ppq_scales(refreshed_json)
         recalibrated_scales_matched = apply_esp_ppq_scales(qat_model, scales_map)
         total_obs = len(observers)
@@ -824,7 +890,7 @@ def run_pot_qat(
         )
 
     stage2_label = "stage2" if two_stage else "qat"
-    best_acc, best_epoch, best_branch, best_state = _run_qat_stage_loop(
+    best_acc, best_epoch, best_branch, best_state, ov_s2 = _run_qat_stage_loop(
         qat_model,
         teacher_fp32,
         xtr,
@@ -843,6 +909,7 @@ def run_pot_qat(
         self_kd_alpha=self_kd_alpha,
         self_kd_T=self_kd_T,
         kure_lambda=kure_lambda,
+        act_overflow_lambda=act_overflow_lambda,
         qat_select_best_mode=qat_select_best_mode,
         padding_mode=padding_mode,
         stage_label=stage2_label,
@@ -853,6 +920,7 @@ def run_pot_qat(
         history=history,
         emit=emit,
     )
+    max_act_overflow = max(max_act_overflow, ov_s2)
 
     qat_model.load_state_dict(best_state)
     unwrapped = unwrap_pot_qat(qat_model)
@@ -873,6 +941,8 @@ def run_pot_qat(
         "best_fakeq_val": best_acc,
         "epoch0_val_acc": acc_ep0,
         "unwrapped_pytorch_fp32_val": unwrapped_fp32_val,
+        "max_act_overflow": float(max_act_overflow),
+        "act_overflow_lambda": float(act_overflow_lambda),
         "best_epoch": best_epoch,
         "best_branch": best_branch,
         "floor_preserved": bool(best_acc >= (acc_s2_ep0 if two_stage else acc_ep0)),
