@@ -48,6 +48,17 @@ VALID_CALIB_MODES = ("esp_ppq", "kl", "abs_max")
 VALID_SELECT_BEST_MODES = ("max_raw_ema", "ema", "raw")
 
 
+def compute_pot_scale_esp_ppq(abs_max: torch.Tensor, divisor: float = 127.5) -> torch.Tensor:
+    """Computes ESPDL PoT scale `2^k` matching `esp-ppq` `minmax_to_scale_offset`.
+
+    Subtracts 1e-6 inside `ceil(log2(raw) - 1e-6)` to avoid 1-ULP CUDA/float32 rounding
+    over-shoot when `abs_max` lands on an exact `divisor * 2^k` boundary.
+    """
+    raw = abs_max.clamp(min=1e-8) / float(divisor)
+    exp = torch.ceil(torch.log2(raw) - 1e-6)
+    return torch.pow(2.0, exp)
+
+
 class _PoTObserverMixin:
     """Activation-range observer shared by every PoT fake-quant module.
 
@@ -112,7 +123,7 @@ class PoTQuantAct(_PoTObserverMixin, nn.Module):
         self._observe(y)
         if self.calibrating:
             return y
-        scale = compute_pot_scale(self.act_max)
+        scale = compute_pot_scale_esp_ppq(self.act_max, divisor=127.0)
         self._record_overflow(y, scale)
         return pot_round_half_up_ste(y, scale)
 
@@ -142,14 +153,20 @@ class PoTQuantConv2d(_PoTObserverMixin, nn.Module):
             return self.conv(x)
         with torch.no_grad():
             w_max = self.conv.weight.detach().abs().max().clamp(min=1e-6)
-        act_scale = compute_pot_scale(self.act_max)
+        act_scale = compute_pot_scale_esp_ppq(self.act_max, divisor=127.0)
+        w_scale = compute_pot_scale_esp_ppq(w_max, divisor=127.5)
         self._record_overflow(x, act_scale)
         x_q = pot_round_half_up_ste(x, act_scale)
-        w_q = pot_round_half_up_ste(self.conv.weight, compute_pot_scale(w_max))
+        w_q = pot_round_half_up_ste(self.conv.weight, w_scale)
+        bias_q = (
+            pot_round_half_up_ste(self.conv.bias, act_scale * w_scale, qmin=-524288, qmax=524287)
+            if self.conv.bias is not None
+            else None
+        )
         return F.conv2d(
             x_q,
             w_q,
-            self.conv.bias,
+            bias_q,
             self.conv.stride,
             self.conv.padding,
             self.conv.dilation,
@@ -171,11 +188,17 @@ class PoTQuantLinear(_PoTObserverMixin, nn.Module):
         else:
             with torch.no_grad():
                 w_max = self.linear.weight.detach().abs().max().clamp(min=1e-6)
-            act_scale = compute_pot_scale(self.act_max)
+            act_scale = compute_pot_scale_esp_ppq(self.act_max, divisor=127.0)
+            w_scale = compute_pot_scale_esp_ppq(w_max, divisor=127.5)
             self._record_overflow(x, act_scale)
             x_q = pot_round_half_up_ste(x, act_scale)
-            w_q = pot_round_half_up_ste(self.linear.weight, compute_pot_scale(w_max))
-            y = F.linear(x_q, w_q, self.linear.bias)
+            w_q = pot_round_half_up_ste(self.linear.weight, w_scale)
+            bias_q = (
+                pot_round_half_up_ste(self.linear.bias, act_scale * w_scale, qmin=-524288, qmax=524287)
+                if self.linear.bias is not None
+                else None
+            )
+            y = F.linear(x_q, w_q, bias_q)
         return self.out_q(y) if self.out_q is not None else y
 
 
@@ -219,7 +242,7 @@ class PoTQuantResidualBlock(nn.Module):
         if self.main_q.calibrating or self.skip_q.calibrating:
             added = main + skip
         else:
-            shared_scale = compute_pot_scale(torch.maximum(self.main_q.act_max, self.skip_q.act_max))
+            shared_scale = compute_pot_scale_esp_ppq(torch.maximum(self.main_q.act_max, self.skip_q.act_max), divisor=127.0)
             self.main_q._record_overflow(main, shared_scale)
             self.skip_q._record_overflow(skip, shared_scale)
             added = pot_round_half_up_ste(main, shared_scale) + pot_round_half_up_ste(skip, shared_scale)
@@ -396,6 +419,7 @@ def extract_esp_ppq_scales(model_json_path: Path | str) -> dict[str, Any]:
         return None
 
     module_in_scales: dict[str, float] = {}
+    module_weight_scales: dict[str, float] = {}
     linear_out_scales: dict[str, float] = {}
     pool_scales: dict[str, tuple[float | None, float | None]] = {}
     pool_list: list[tuple[float | None, float | None]] = []
@@ -424,6 +448,9 @@ def extract_esp_ppq_scales(model_json_path: Path | str) -> dict[str, Any]:
             in_sc = _scale(non_param[0][1])
             if in_sc is not None:
                 module_in_scales[mod_name] = in_sc
+            w_sc = _scale(cfg[weight_keys[0]])
+            if w_sc is not None:
+                module_weight_scales[mod_name] = w_sc
             if op_name.endswith(("/Gemm", "/MatMul")) and len(non_param) >= 2:
                 out_sc = _scale(non_param[-1][1])
                 if out_sc is not None:
@@ -455,6 +482,7 @@ def extract_esp_ppq_scales(model_json_path: Path | str) -> dict[str, Any]:
 
     return {
         "module_in_scales": module_in_scales,
+        "module_weight_scales": module_weight_scales,
         "linear_out_scales": linear_out_scales,
         "pool_scales": pool_scales,
         "pool_list": pool_list,
@@ -525,10 +553,14 @@ def recalibrate_with_esp_ppq(
     work_dir_p.mkdir(parents=True, exist_ok=True)
     evaluar.fijar_hashseed()
     x_cpu = x_calib.detach().cpu()
-    calib_batches = [x_cpu[i : i + 32] for i in range(0, len(x_cpu), 32)]
+    calib_bs = 32 if len(x_cpu) >= 64 else max(1, len(x_cpu) // 4)
+    calib_batches = [x_cpu[i : i + calib_bs] for i in range(0, len(x_cpu), calib_bs)]
     onnx_p = work_dir_p / f"{tag}.onnx"
     espdl_p = work_dir_p / f"{tag}.espdl"
     export_onnx_safe(unwrapped_model, onnx_p)
+    import onnx
+
+    onnx.save(evaluar.simplificar(onnx.load(str(onnx_p))), str(onnx_p))
     with quiet_esp_ppq_io():
         evaluar.cuantizar(onnx_p, espdl_p, calib_batches, "cpu")
     json_p = espdl_p.with_suffix(".json")
@@ -559,7 +591,7 @@ def calibrate_pot_qat_esp_ppq(
     with tempfile.TemporaryDirectory() as tmp:
         try:
             json_p = recalibrate_with_esp_ppq(unwrapped, x_calib, tmp, tag="calib_tmp")
-        except FileNotFoundError:
+        except (FileNotFoundError, AssertionError):
             return 0
         return apply_esp_ppq_scales(qat_model, extract_esp_ppq_scales(json_p))
 
@@ -739,7 +771,7 @@ def run_pot_qat(
     *,
     epochs: int = 30,
     bs: int = 128,
-    lr: float = 1e-4,
+    lr: float = 5e-5,
     seed: int = 42,
     device: str | None = None,
     x_calib: torch.Tensor | None = None,
@@ -752,7 +784,10 @@ def run_pot_qat(
     freeze_act_scales: bool = True,
     calib_mode: str = "esp_ppq",
     esp_ppq_json_path: Path | str | None = None,
-    self_kd_alpha: float = 0.75,
+    ptq0_int8_acc: float | None = None,
+    strict_ep0_parity: bool = False,
+    ep0_parity_tol_pp: float = 1.5,
+    self_kd_alpha: float = 0.80,
     self_kd_T: float = 3.0,
     kure_lambda: float = 0.0,
     act_overflow_lambda: float = 0.0,
@@ -786,7 +821,7 @@ def run_pot_qat(
         calibrate_pot_qat(qat_model, xcal, bs=bs)
 
     observers = iter_pot_observers(qat_model)
-    ep0_scales = [float(compute_pot_scale(o.act_max).item()) for o in observers]
+    ep0_scales = [float(compute_pot_scale_esp_ppq(o.act_max, divisor=127.0).item()) for o in observers]
     two_stage = bool(int(stage1_unfrozen_epochs) > 0 and recalibrate_callback is not None)
     eff_freeze = True if two_stage else bool(freeze_act_scales)
     if not two_stage and eff_freeze:
@@ -794,10 +829,29 @@ def run_pot_qat(
             o.freeze_scales = True
 
     acc_ep0 = _eval_acc(qat_model, xva_eval, yva_eval)
+    ep0_best_state = {k: v.detach().cpu().clone() for k, v in qat_model.state_dict().items()}
     best_acc = acc_ep0
     best_epoch = 0
     best_branch = "ep0"
-    best_state = {k: v.detach().cpu().clone() for k, v in qat_model.state_dict().items()}
+    best_state = {k: v.detach().cpu().clone() for k, v in ep0_best_state.items()}
+
+    ep0_parity_delta_pp: float | None = None
+    ep0_parity_ok: bool | None = None
+    if calib_mode == "esp_ppq" and ptq0_int8_acc is not None:
+        ep0_parity_delta_pp = round((acc_ep0 - float(ptq0_int8_acc)) * 100.0, 3)
+        ep0_parity_ok = bool(abs(ep0_parity_delta_pp) <= float(ep0_parity_tol_pp))
+        emit(
+            f"[pot-qat] epoch 0 parity: fakeq={acc_ep0:.2%} vs ptq0_int8={float(ptq0_int8_acc):.2%} "
+            f"(parity_delta_pp={ep0_parity_delta_pp:+.2f} pp)"
+        )
+        if not ep0_parity_ok:
+            warn_msg = (
+                f"Epoch-0 FakeQ vs PTQ-0 parity mismatch: delta={ep0_parity_delta_pp:+.2f} pp "
+                f"(tol=+/-{ep0_parity_tol_pp:.2f} pp)"
+            )
+            emit(f"[WARN] {warn_msg}")
+            if strict_ep0_parity:
+                raise RuntimeError(warn_msg)
     history: list[dict[str, Any]] = [
         {
             "epoch": 0,
@@ -863,17 +917,24 @@ def run_pot_qat(
             raise RuntimeError(
                 f"Stage-1 esp-ppq recalibration matched {recalibrated_scales_matched}/{total_obs} observers"
             )
-        recalib_scales = [float(compute_pot_scale(o.act_max).item()) for o in observers]
+        recalib_scales = [float(compute_pot_scale_esp_ppq(o.act_max, divisor=127.0).item()) for o in observers]
         recalibrated_scale_changes_count = sum(
             1 for a, b in zip(ep0_scales, recalib_scales) if abs(a - b) > 1e-12
         )
         for o in observers:
             o.freeze_scales = True
         acc_s2_ep0 = _eval_acc(qat_model, xva_eval, yva_eval)
-        best_acc = acc_s2_ep0
-        best_epoch = 0
-        best_branch = "ep0"
-        best_state = {k: v.detach().cpu().clone() for k, v in qat_model.state_dict().items()}
+        if acc_s2_ep0 > acc_ep0:
+            best_acc = acc_s2_ep0
+            best_epoch = 0
+            best_branch = "s1_ep0"
+            best_state = {k: v.detach().cpu().clone() for k, v in qat_model.state_dict().items()}
+        else:
+            # Preserve untouched Epoch-0 PTQ-0 weights as the hard floor across Stage 2.
+            best_acc = acc_ep0
+            best_epoch = 0
+            best_branch = "ep0"
+            best_state = {k: v.detach().cpu().clone() for k, v in ep0_best_state.items()}
         history.append(
             {
                 "epoch": 0,
@@ -930,7 +991,7 @@ def run_pot_qat(
         if len(mod._forward_hooks) != 0:
             raise AssertionError(f"unwrap_pot_qat left residual forward hook on {type(mod)}")
 
-    unwrapped_fp32_val = _eval_acc(unwrapped.to(dev), xva_eval, yva_eval)
+    unwrapped_fp32_val = _eval_acc(copy.deepcopy(unwrapped).to(dev), xva_eval, yva_eval)
 
     info = {
         "two_stage": two_stage,
@@ -940,12 +1001,15 @@ def run_pot_qat(
         "best_qat_val_acc": best_acc,
         "best_fakeq_val": best_acc,
         "epoch0_val_acc": acc_ep0,
+        "ptq0_int8_acc": float(ptq0_int8_acc) if ptq0_int8_acc is not None else None,
+        "ep0_parity_delta_pp": ep0_parity_delta_pp,
+        "ep0_parity_ok": ep0_parity_ok,
         "unwrapped_pytorch_fp32_val": unwrapped_fp32_val,
         "max_act_overflow": float(max_act_overflow),
         "act_overflow_lambda": float(act_overflow_lambda),
         "best_epoch": best_epoch,
         "best_branch": best_branch,
-        "floor_preserved": bool(best_acc >= (acc_s2_ep0 if two_stage else acc_ep0)),
+        "floor_preserved": bool(best_acc >= acc_ep0),
         "quantize_aux_ops": bool(quantize_aux_ops),
         "freeze_act_scales": eff_freeze,
         "calib_mode": calib_mode,

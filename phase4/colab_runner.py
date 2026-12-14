@@ -155,12 +155,12 @@ class RunConfig:
     run_cle: bool = True
     run_pot_qat: bool = True
     qat_epochs: int = 30
-    qat_lr: float = 1e-4
+    qat_lr: float = 5e-5
     qat_warmup_epochs: int = 3
     qat_quantize_aux_ops: bool = True
     qat_freeze_act_scales: bool = True
     qat_calib_mode: str = "esp_ppq"
-    qat_self_kd_alpha: float = 0.75
+    qat_self_kd_alpha: float = 0.80
     qat_self_kd_T: float = 3.0
     kure_lambda: float = 0.0
     qat_act_overflow_lambda: float = 0.0
@@ -264,6 +264,7 @@ class RunConfig:
         sha = git_sha if git_sha is not None else current_git_sha(REPO_ROOT)
         payload = {
             "pipeline_version": pipeline_version,
+            "qat_impl_version": "pot_qat_v3_bias20_w1275",
             "git_sha": sha,
             "source_fp32_sha256": source_fp32_sha256,
             "run_cle": bool(self.run_cle),
@@ -707,6 +708,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
                 freeze_act_scales=rc.qat_freeze_act_scales,
                 calib_mode=rc.qat_calib_mode,
                 esp_ppq_json_path=esp_json_p if esp_json_p.is_file() else None,
+                ptq0_int8_acc=float(ev_ptq0["acc_int8"]),
                 self_kd_alpha=rc.qat_self_kd_alpha,
                 self_kd_T=rc.qat_self_kd_T,
                 kure_lambda=rc.kure_lambda,
@@ -766,6 +768,8 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "ptq0_val_int8": ev_ptq0["acc_int8"],
         "qat_val_int8": ev_qat["acc_int8"] if ev_qat else None,
         "qat_epoch0_fakeq_val": qat_info.get("epoch0_val_acc"),
+        "qat_ep0_parity_delta_pp": qat_info.get("ep0_parity_delta_pp"),
+        "qat_ep0_parity_ok": qat_info.get("ep0_parity_ok"),
         "qat_best_branch": qat_info.get("best_branch"),
         "qat_best_epoch": qat_info.get("best_epoch"),
         "qat_calib_mode": qat_info.get("calib_mode", rc.qat_calib_mode),
@@ -866,8 +870,47 @@ ABLATION_VARIANT_SPECS: dict[str, dict[str, Any]] = {
         "self_kd_alpha": 0.80,
         "kure_lambda": 0.0,
     },
+    "QAT-G": {
+        "fp32_source": "best_ema",
+        "run_cle": True,
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "stage1_unfrozen_epochs": 0,
+        "stage1_lr": 5e-5,
+        "qat_epochs": 30,
+        "lr": 5e-5,
+        "self_kd_alpha": 0.80,
+        "kure_lambda": 0.0,
+        "act_overflow_lambda": 0.0,
+    },
+    "QAT-H": {
+        "fp32_source": "best_ema",
+        "run_cle": True,
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "stage1_unfrozen_epochs": 0,
+        "stage1_lr": 1e-4,
+        "qat_epochs": 30,
+        "lr": 1e-4,
+        "self_kd_alpha": 0.75,
+        "kure_lambda": 0.0,
+        "act_overflow_lambda": 0.0,
+    },
+    "QAT-I": {
+        "fp32_source": "best_ema",
+        "run_cle": True,
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "stage1_unfrozen_epochs": 5,
+        "stage1_lr": 5e-5,
+        "qat_epochs": 25,
+        "lr": 5e-5,
+        "self_kd_alpha": 0.80,
+        "kure_lambda": 0.0,
+        "act_overflow_lambda": 0.0,
+    },
 }
-ABLATION_ORDER = ("QAT-A", "QAT-B", "QAT-C", "QAT-D", "QAT-E", "QAT-F")
+ABLATION_ORDER = ("QAT-A", "QAT-B", "QAT-C", "QAT-D", "QAT-E", "QAT-F", "QAT-G", "QAT-H", "QAT-I")
 
 
 def _atomic_copy_file(src: Path, dst: Path) -> None:
@@ -920,6 +963,9 @@ def _build_ablation_row(
         "qat_lr": float(spec["lr"]),
         "self_kd_alpha": float(spec["self_kd_alpha"]),
         "kure_lambda": float(spec["kure_lambda"]),
+        "act_overflow_lambda": float(qat_info.get("act_overflow_lambda", spec.get("act_overflow_lambda", 0.0))),
+        "ep0_parity_delta_pp": qat_info.get("ep0_parity_delta_pp"),
+        "ep0_parity_ok": qat_info.get("ep0_parity_ok"),
         "best_branch": qat_info.get("best_branch"),
         "best_epoch": qat_info.get("best_epoch"),
         "epoch0_fakeq_pct": round(100.0 * float(qat_info.get("epoch0_val_acc", 0.0)), 2),
@@ -1192,12 +1238,18 @@ def run_qat_ablation_suite(
 
         # Fall back to rec_source if best_ema is absent in a partial folder
         try:
-            base_mod, esp_json_p, _ = _get_base(eff_source, eff_cle)
+            base_mod, esp_json_p, ev_p0 = _get_base(eff_source, eff_cle)
         except FileNotFoundError:
             eff_source = rec_source
-            base_mod, esp_json_p, _ = _get_base(eff_source, eff_cle)
+            base_mod, esp_json_p, ev_p0 = _get_base(eff_source, eff_cle)
         sp_loc = _get_splits()
         s1_ep = int(spec["stage1_unfrozen_epochs"])
+        eff_qat_ep = (
+            min(int(run_cfg.qat_epochs), int(spec.get("qat_epochs", run_cfg.qat_epochs)))
+            if run_cfg.allow_short
+            else int(spec.get("qat_epochs", run_cfg.qat_epochs))
+        )
+        eff_act_ov = float(spec.get("act_overflow_lambda", run_cfg.qat_act_overflow_lambda))
         recalib_cb = None
         if s1_ep > 0:
             def _recalib(s1_mod: torch.nn.Module, _tag: str = tag) -> Path:
@@ -1212,7 +1264,7 @@ def run_qat_ablation_suite(
             sp_loc["xva_eval"],
             sp_loc["yva_eval"],
             x_calib=sp_loc["xcal"],
-            epochs=run_cfg.qat_epochs,
+            epochs=eff_qat_ep,
             bs=run_cfg.bs,
             lr=float(spec["lr"]),
             warmup_epochs=run_cfg.qat_warmup_epochs,
@@ -1221,10 +1273,11 @@ def run_qat_ablation_suite(
             freeze_act_scales=bool(spec["freeze_act_scales"]),
             calib_mode=str(spec["calib_mode"]),
             esp_ppq_json_path=esp_json_p,
+            ptq0_int8_acc=float(ev_p0["acc_int8"]) if ev_p0 and "acc_int8" in ev_p0 else None,
             self_kd_alpha=float(spec["self_kd_alpha"]),
             self_kd_T=run_cfg.qat_self_kd_T,
             kure_lambda=float(spec["kure_lambda"]),
-            act_overflow_lambda=run_cfg.qat_act_overflow_lambda,
+            act_overflow_lambda=eff_act_ov,
             qat_select_best_mode=run_cfg.qat_select_best_mode,
             stage1_unfrozen_epochs=s1_ep,
             stage1_lr=float(spec["stage1_lr"]),
@@ -1344,9 +1397,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--early-stop-patience", type=int, default=45)
     ap.add_argument("--checkpoint-every", type=int, default=5)
     ap.add_argument("--qat-epochs", type=int, default=30)
-    ap.add_argument("--qat-lr", type=float, default=1e-4)
+    ap.add_argument("--qat-lr", type=float, default=5e-5)
     ap.add_argument("--qat-calib-mode", default="esp_ppq", choices=["esp_ppq", "kl", "abs_max"])
-    ap.add_argument("--qat-self-kd-alpha", type=float, default=0.75)
+    ap.add_argument("--qat-self-kd-alpha", type=float, default=0.80)
     ap.add_argument("--kure-lambda", type=float, default=0.0)
     ap.add_argument("--wd-fc-mult", type=float, default=1.0)
     ap.add_argument("--qat-act-overflow-lambda", type=float, default=0.0)
