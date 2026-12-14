@@ -37,7 +37,7 @@ def read_espdl_input_scale(json_path: Path | str) -> float | None:
     return None
 
 
-def run_error_report(graph: Any, calib_dataloader: list, device: str) -> dict[str, float]:
+def run_error_report(graph: Any, calib_dataloader: list, device: str, *, verbose: bool = False) -> dict[str, float]:
     """Runs esp-ppq graphwise quantization error analysis (noise-to-signal ratio)."""
     from esp_ppq.quantization.analyse import graphwise_error_analyse
 
@@ -46,7 +46,7 @@ def run_error_report(graph: Any, calib_dataloader: list, device: str) -> dict[st
         running_device=device,
         dataloader=calib_dataloader,
         collate_fn=lambda x: x.to(device),
-        verbose=True,
+        verbose=verbose,
     )
     return {str(k): float(v) for k, v in (res or {}).items()}
 
@@ -110,7 +110,7 @@ def evaluate_on_val(
     with tempfile.TemporaryDirectory() as tmp:
         ruta_simpl = Path(tmp) / "simpl.onnx"
         onnx.save(modelo, str(ruta_simpl))
-        with evaluar.silencio(not (verbose or error_report)):
+        with evaluar.silencio(not verbose):
             graph = evaluar.cuantizar(ruta_simpl, ruta_espdl, calib, device)
             res["pesos_bytes"] = int(ruta_espdl.stat().st_size)
             res["pesos_kib"] = round(res["pesos_bytes"] / 1024.0, 2)
@@ -119,8 +119,10 @@ def evaluate_on_val(
                 res["acc_float"] = float(evaluar.accuracy_float(ruta_simpl, xv_eval, yv_eval))
 
         if error_report:
-            print("\n--- Per-Layer Quantization Error Report (val[:512]) ---", flush=True)
-            res["layer_errors"] = run_error_report(graph, calib, device)
+            if verbose:
+                print("\n--- Per-Layer Quantization Error Report (val[:512]) ---", flush=True)
+            with evaluar.silencio(not verbose):
+                res["layer_errors"] = run_error_report(graph, calib, device, verbose=verbose)
 
     if "acc_float" in res:
         res["drop_fp32_int8_pp"] = round(100.0 * (res["acc_float"] - res["acc_int8"]), 3)

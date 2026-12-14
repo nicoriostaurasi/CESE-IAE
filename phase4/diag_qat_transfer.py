@@ -219,6 +219,7 @@ def run_diag_qat_transfer(
         n_val_eval=min(64, n_eval),
         sin_float=True,
         error_report=True,
+        verbose=False,
     )
     layer_errors = snr_rep.get("layer_errors", {})
     top10_snr = sorted(

@@ -439,7 +439,7 @@ def test_max_raw_ema_kure_and_clean_unwrap(monkeypatch):
         assert len(mod._forward_hooks) == 0
 
     # Force raw > ema > ep0 at ep 1 and verify best_branch == "raw" + exact state restored
-    seq = iter([0.20, 0.85, 0.40, 0.30, 0.30])
+    seq = iter([0.20, 0.85, 0.40, 0.30, 0.30, 0.81])
     monkeypatch.setattr(quant_hardening, "_eval_acc", lambda m, x, y, bs=512: next(seq))
     unwrapped2, info2 = run_pot_qat(
         fused,
@@ -602,7 +602,7 @@ def test_diag_and_qat_ablation_suite_smoke(tmp_path, monkeypatch):
         eval_n_val=16,
         device="cpu",
     )
-    out = colab_runner.run_qat_ablation_suite(rc, log=lambda msg: None)
+    out = colab_runner.run_qat_ablation_suite(rc, variants=["QAT-A", "QAT-B", "QAT-C"], log=lambda msg: None)
     assert len(out["variants"]) == 3
     assert [v["variant"] for v in out["variants"]] == ["QAT-A", "QAT-B", "QAT-C"]
     assert (run_dir / "diag_transfer" / "diag_summary.json").is_file()

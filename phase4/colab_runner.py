@@ -45,7 +45,7 @@ from phase2.models import (
 from phase2.screen_arch import auto_trim_oro_cfg, screen_pytorch_module
 from phase4.diag_qat_transfer import run_diag_qat_transfer
 from phase4.eval_val import read_espdl_input_scale, run_eval_val_subprocess
-from phase4.quant_hardening import apply_cle_auto, run_pot_qat
+from phase4.quant_hardening import apply_cle_auto, recalibrate_with_esp_ppq, run_pot_qat
 from phase4.splits import load_gpu_splits
 from phase4.trainer import atomic_torch_save, atomic_write_text, load_teacher_model, train_recipe_v2
 
@@ -115,7 +115,8 @@ class RunConfig:
     epochs: int = 350
     anneal_epochs: int = 15
     anneal_lr: float | None = 5e-3
-    prefer_annealed_checkpoint: bool = True
+    # Default False: ep 350 ckpt_ema spiked /fc/Gemm SNR from 12.95% to 24.85%
+    prefer_annealed_checkpoint: bool = False
     anneal_max_drop: float = 0.003
     bs: int = 128
     lr: float = 0.20
@@ -162,6 +163,8 @@ class RunConfig:
     qat_self_kd_T: float = 3.0
     kure_lambda: float = 0.0
     qat_select_best_mode: str = "max_raw_ema"
+    qat_stage1_unfrozen_epochs: int = 0
+    qat_stage1_lr: float = 1e-4
     competition_val_gate: float = COMPETITION_VAL_GATE
     # test / smoke hooks
     allow_short: bool = False
@@ -272,6 +275,7 @@ class RunConfig:
             "qat_self_kd_T": float(self.qat_self_kd_T),
             "kure_lambda": float(self.kure_lambda),
             "qat_select_best_mode": self.qat_select_best_mode,
+            "qat_stage1_unfrozen_epochs": int(self.qat_stage1_unfrozen_epochs),
         }
         canon = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canon.encode("utf-8")).hexdigest()
@@ -674,6 +678,13 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         else:
             _set_checkpoint_stage(ckpt_path, "qat")
             esp_json_p = ptq0_espdl.with_suffix(".json")
+            recalib_cb = None
+            if rc.qat_stage1_unfrozen_epochs > 0:
+                def _recalib_cb(s1_mod: torch.nn.Module) -> Path:
+                    return recalibrate_with_esp_ppq(
+                        s1_mod, xcal, run_dir / "recalib_tmp", tag=f"{name}_s1_recalib"
+                    )
+                recalib_cb = _recalib_cb
             qat_m, qat_info = run_pot_qat(
                 cle_m,
                 xtr,
@@ -694,6 +705,9 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
                 self_kd_T=rc.qat_self_kd_T,
                 kure_lambda=rc.kure_lambda,
                 qat_select_best_mode=rc.qat_select_best_mode,
+                stage1_unfrozen_epochs=rc.qat_stage1_unfrozen_epochs,
+                stage1_lr=rc.qat_stage1_lr,
+                recalibrate_callback=recalib_cb,
                 padding_mode=rc.padding_mode,
                 log=emit,
             )
@@ -775,14 +789,237 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
     return {"summary": summary, "ptq0": ev_ptq0, "qat": ev_qat, "train": tr, "qat_info": qat_info}
 
 
+ABLATION_VARIANT_SPECS: dict[str, dict[str, Any]] = {
+    "QAT-A": {
+        "fp32_source": None,
+        "run_cle": None,
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "stage1_unfrozen_epochs": 0,
+        "stage1_lr": 1e-4,
+        "lr": 1e-4,
+        "self_kd_alpha": 0.75,
+        "kure_lambda": 0.0,
+    },
+    "QAT-B": {
+        "fp32_source": None,
+        "run_cle": None,
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "stage1_unfrozen_epochs": 0,
+        "stage1_lr": 1e-4,
+        "lr": 5e-5,
+        "self_kd_alpha": 0.85,
+        "kure_lambda": 0.0,
+    },
+    "QAT-C": {
+        "fp32_source": None,
+        "run_cle": None,
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "stage1_unfrozen_epochs": 0,
+        "stage1_lr": 1e-4,
+        "lr": 1e-4,
+        "self_kd_alpha": 0.75,
+        "kure_lambda": 1e-3,
+    },
+    "QAT-D": {
+        "fp32_source": "best_ema",
+        "run_cle": False,
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "stage1_unfrozen_epochs": 0,
+        "stage1_lr": 1e-4,
+        "lr": 1e-4,
+        "self_kd_alpha": 0.75,
+        "kure_lambda": 0.0,
+    },
+    "QAT-E": {
+        "fp32_source": "best_ema",
+        "run_cle": True,
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "stage1_unfrozen_epochs": 8,
+        "stage1_lr": 1e-4,
+        "lr": 1e-4,
+        "self_kd_alpha": 0.80,
+        "kure_lambda": 0.0,
+    },
+    "QAT-F": {
+        "fp32_source": "best_ema",
+        "run_cle": False,
+        "calib_mode": "esp_ppq",
+        "freeze_act_scales": True,
+        "stage1_unfrozen_epochs": 8,
+        "stage1_lr": 1e-4,
+        "lr": 1e-4,
+        "self_kd_alpha": 0.80,
+        "kure_lambda": 0.0,
+    },
+}
+ABLATION_ORDER = ("QAT-A", "QAT-B", "QAT-C", "QAT-D", "QAT-E", "QAT-F")
+
+
+def _atomic_copy_file(src: Path, dst: Path) -> None:
+    tmp = dst.with_name(dst.name + ".tmp")
+    shutil.copyfile(src, tmp)
+    os.replace(tmp, dst)
+
+
+def _compute_competition_gate_ok(
+    ev: dict[str, Any], input_scale: float | None, val_gate: float
+) -> bool:
+    nivs = list(ev.get("niveles") or [])
+    clears_buf = bool(ev.get("clears_bronce_buf", False))
+    if not clears_buf and "Bronce" in nivs:
+        clears_buf = float(ev["acc_int8"]) >= float(val_gate)
+    scale_ok = input_scale is not None and abs(float(input_scale) - 0.015625) < 1e-9
+    return bool(float(ev["acc_int8"]) >= float(val_gate) and clears_buf and scale_ok)
+
+
+def _build_ablation_row(
+    tag: str,
+    spec: dict[str, Any],
+    *,
+    fp32_source: str,
+    run_cle: bool,
+    qat_info: dict[str, Any],
+    ev: dict[str, Any],
+    v_onnx: Path,
+    v_espdl: Path,
+    v_json: Path,
+    val_gate: float,
+    cached: bool,
+) -> dict[str, Any]:
+    in_scale = read_espdl_input_scale(v_espdl.with_suffix(".json"))
+    niveles = list(ev.get("niveles") or [])
+    clears_buf = bool(ev.get("clears_bronce_buf", False))
+    gate_ok = _compute_competition_gate_ok(ev, in_scale, val_gate)
+    unwrapped_pct = qat_info.get("unwrapped_pytorch_fp32_val")
+    acc_int8 = float(ev["acc_int8"])
+    return {
+        "variant": tag,
+        "fp32_source": fp32_source,
+        "run_cle": bool(run_cle),
+        "two_stage": bool(qat_info.get("two_stage", int(spec["stage1_unfrozen_epochs"]) > 0)),
+        "stage1_epochs": int(qat_info.get("stage1_epochs", spec["stage1_unfrozen_epochs"])),
+        "recalibrated_scales_matched": int(qat_info.get("recalibrated_scales_matched", 0)),
+        "recalibrated_scale_changes_count": int(qat_info.get("recalibrated_scale_changes_count", 0)),
+        "calib_mode": str(qat_info.get("calib_mode", spec["calib_mode"])),
+        "freeze_act_scales": bool(qat_info.get("freeze_act_scales", spec["freeze_act_scales"])),
+        "qat_lr": float(spec["lr"]),
+        "self_kd_alpha": float(spec["self_kd_alpha"]),
+        "kure_lambda": float(spec["kure_lambda"]),
+        "best_branch": qat_info.get("best_branch"),
+        "best_epoch": qat_info.get("best_epoch"),
+        "epoch0_fakeq_pct": round(100.0 * float(qat_info.get("epoch0_val_acc", 0.0)), 2),
+        "best_fakeq_pct": round(100.0 * float(qat_info.get("best_fakeq_val", qat_info.get("best_qat_val_acc", 0.0))), 2),
+        "unwrapped_pytorch_fp32_pct": round(100.0 * float(unwrapped_pct), 2) if unwrapped_pct is not None else None,
+        "val_fp32_pct": round(100.0 * float(ev.get("acc_float", 0.0)), 2),
+        "val_int8": round(acc_int8, 5),
+        "val_int8_pct": round(100.0 * acc_int8, 2),
+        "quant_drop_pp": ev.get("drop_fp32_int8_pp"),
+        "espdl_kib": ev.get("pesos_kib"),
+        "peak_sram_kib": ev.get("pico_activaciones_kib"),
+        "macs_m": ev.get("macs_m"),
+        "score": ev.get("score"),
+        "input_scale": in_scale,
+        "niveles": niveles,
+        "clears_bronce_buf": clears_buf,
+        "competition_gate_ok": gate_ok,
+        "cached": cached,
+        "onnx_path": str(v_onnx),
+        "espdl_path": str(v_espdl),
+        "eval_json_path": str(v_json),
+    }
+
+
+def _promote_winning_ablation(
+    run_cfg: RunConfig,
+    run_dir: Path,
+    best_row: dict[str, Any],
+) -> tuple[bool, str]:
+    name = run_cfg.run_name
+    if not best_row.get("competition_gate_ok"):
+        return (
+            False,
+            f"blocked: {best_row['variant']} has competition_gate_ok=False (val_int8={best_row['val_int8']:.2%}, input_scale={best_row.get('input_scale')})",
+        )
+
+    summary_path = run_dir / f"{name}_summary.json"
+    prev_summary: dict[str, Any] = {}
+    if summary_path.is_file():
+        try:
+            prev_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            prev_summary = {}
+    prev_val = float(prev_summary.get("val_int8", -1.0))
+    cand_val = float(best_row["val_int8"])
+    if prev_summary and cand_val <= prev_val:
+        return (
+            False,
+            f"kept existing {prev_summary.get('winner', 'model')} ({prev_val:.2%}) >= {best_row['variant']} ({cand_val:.2%})",
+        )
+
+    v_onnx = Path(best_row["onnx_path"])
+    v_espdl = Path(best_row["espdl_path"])
+    v_eval = Path(best_row["eval_json_path"])
+    ev = json.loads(v_eval.read_text(encoding="utf-8"))
+    final_onnx = run_dir / f"{name}.onnx"
+    _atomic_copy_file(v_onnx, final_onnx)
+    if v_espdl.is_file():
+        _atomic_copy_file(v_espdl, run_dir / f"{name}.espdl")
+    for ext in (".json", ".info"):
+        side = v_espdl.with_suffix(ext)
+        if side.is_file():
+            _atomic_copy_file(side, run_dir / f"{name}{ext}")
+    _atomic_copy_file(v_eval, run_dir / f"{name}.eval.json")
+
+    updated = dict(prev_summary)
+    updated.update(
+        {
+            "pipeline_version": PIPELINE_VERSION,
+            "git_sha": current_git_sha(REPO_ROOT),
+            "run_name": name,
+            "exp_spec": run_cfg.exp_spec,
+            "winner": f"ablation:{best_row['variant']}",
+            "final_onnx": str(final_onnx),
+            "val_int8": ev["acc_int8"],
+            "val_fp32": ev.get("acc_float"),
+            "quant_drop_pp": ev.get("drop_fp32_int8_pp"),
+            "espdl_kib": ev.get("pesos_kib"),
+            "peak_sram_kib": ev.get("pico_activaciones_kib"),
+            "macs": ev.get("macs"),
+            "macs_m": ev.get("macs_m"),
+            "score": ev.get("score"),
+            "tiers": list(ev.get("niveles") or []),
+            "niveles": list(ev.get("niveles") or []),
+            "competes": bool(ev.get("compite", False)),
+            "clears_bronce_buf": bool(ev.get("clears_bronce_buf", False)),
+            "input_scale": best_row.get("input_scale"),
+            "competition_val_gate": run_cfg.competition_val_gate,
+            "competition_gate_ok": True,
+            "run_cle": best_row["run_cle"],
+            "two_stage": best_row["two_stage"],
+            "test_split_used": False,
+        }
+    )
+    atomic_write_text(summary_path, json.dumps(updated, indent=2))
+    return True, f"promoted {best_row['variant']} (val_int8={cand_val:.2%} > prev={prev_val:.2%})"
+
+
 def run_qat_ablation_suite(
     run_cfg: RunConfig,
     work_dir: Path | None = None,
     *,
+    variants: list[str] | None = None,
+    force_diag: bool = False,
+    force_variants: bool = False,
+    promote_if_gate_ok: bool = False,
     diag_summary: dict[str, Any] | None = None,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Runs PTQ-0 diagnostics + 3 fast QAT-A/B/C ablations directly on saved FP32 checkpoints."""
+    """Runs or reuses PTQ-0 diagnostics and QAT-A..F ablations with gate enrichment and safe promotion."""
     from phase4.diag_qat_transfer import _load_candidates
 
     emit = log or (lambda msg: print(msg, flush=True))
@@ -793,135 +1030,264 @@ def run_qat_ablation_suite(
 
     ab_dir = Path(work_dir) if work_dir is not None else (run_dir / "qat_ablation")
     ab_dir.mkdir(parents=True, exist_ok=True)
-    diag = (
-        diag_summary
-        if diag_summary is not None
-        else run_diag_qat_transfer(
+    diag_dir = run_dir / "diag_transfer"
+    diag_json = diag_dir / "diag_summary.json"
+    if diag_summary is not None:
+        diag = diag_summary
+    elif not force_diag and diag_json.is_file():
+        diag = json.loads(diag_json.read_text(encoding="utf-8"))
+        emit(f"[{name}] Reusing cached diagnostics from {diag_json}")
+    else:
+        diag = run_diag_qat_transfer(
             run_dir,
             name,
             cfg=cfg,
-            out_dir=run_dir / "diag_transfer",
+            out_dir=diag_dir,
             n_val=run_cfg.eval_n_val,
             log=emit,
         )
-    )
 
     rec_source = str(diag["recommended_fp32_source"])
     rec_cle = bool(diag["recommended_run_cle"])
-    candidates = dict((src, mod) for src, mod, _ in _load_candidates(run_dir, name, cfg_override=cfg))
-    if rec_source not in candidates:
-        raise FileNotFoundError(f"Recommended FP32 source {rec_source!r} not found in {run_dir}")
+    requested = list(variants) if variants is not None else list(ABLATION_ORDER)
+    unknown = [v for v in requested if v not in ABLATION_VARIANT_SPECS]
+    if unknown:
+        raise ValueError(f"Unknown ablation variants: {unknown}. Valid: {list(ABLATION_ORDER)}")
 
-    base_mod, _ = fuse_model(candidates[rec_source], verify=True, tol=1e-5)
-    cle_pairs = 0
-    if rec_cle:
-        base_mod, cle_pairs, _ = apply_cle_auto(base_mod, tol=1e-5)
+    prior_rows_by_tag: dict[str, dict[str, Any]] = {}
+    prev_summary_file = ab_dir / "qat_ablation_summary.json"
+    if prev_summary_file.is_file():
+        try:
+            prev_payload = json.loads(prev_summary_file.read_text(encoding="utf-8"))
+            for r in prev_payload.get("variants", []):
+                if isinstance(r, dict) and r.get("variant"):
+                    prior_rows_by_tag[str(r["variant"])] = r
+        except (OSError, json.JSONDecodeError):
+            pass
 
-    # Export / obtain PTQ-0 esp-ppq model.json matching the chosen FP32 source + CLE setting
-    ptq0_onnx = ab_dir / f"{name}_base_ptq0.onnx"
-    ptq0_json = ab_dir / f"{name}_base_ptq0.eval.json"
-    ptq0_espdl = ab_dir / f"{name}_base_ptq0.espdl"
-    export_onnx_safe(base_mod, ptq0_onnx)
-    _assert_clean_graph(ptq0_onnx)
-    ev_base = run_eval_val_subprocess(ptq0_onnx, ptq0_json, espdl_path=ptq0_espdl, device="cpu", n_val=run_cfg.eval_n_val)
-    esp_json_p = ptq0_espdl.with_suffix(".json")
+    cand_map: dict[str, torch.nn.Module] | None = None
+    base_cache: dict[tuple[str, bool], tuple[torch.nn.Module, Path | None, dict[str, Any]]] = {}
+    splits_cache: dict[str, torch.Tensor] | None = None
 
-    sp = load_gpu_splits(dev)
-    xtr, ytr = sp["xtr"], sp["ytr"]
-    if run_cfg.max_train is not None:
-        xtr, ytr = xtr[: run_cfg.max_train], ytr[: run_cfg.max_train]
-    xcal, xva_eval, yva_eval = sp["xcal"], sp["xva_eval"], sp["yva_eval"]
+    def _get_splits() -> dict[str, torch.Tensor]:
+        nonlocal splits_cache
+        if splits_cache is None:
+            sp = load_gpu_splits(dev)
+            xtr_s, ytr_s = sp["xtr"], sp["ytr"]
+            if run_cfg.max_train is not None:
+                xtr_s, ytr_s = xtr_s[: run_cfg.max_train], ytr_s[: run_cfg.max_train]
+            splits_cache = {
+                "xtr": xtr_s,
+                "ytr": ytr_s,
+                "xcal": sp["xcal"],
+                "xva_eval": sp["xva_eval"],
+                "yva_eval": sp["yva_eval"],
+            }
+        return splits_cache
 
-    variants = [
-        {"variant": "QAT-A", "calib_mode": "esp_ppq", "freeze_act_scales": True, "lr": 1e-4, "self_kd_alpha": 0.75, "kure_lambda": 0.0},
-        {"variant": "QAT-B", "calib_mode": "esp_ppq", "freeze_act_scales": True, "lr": 5e-5, "self_kd_alpha": 0.85, "kure_lambda": 0.0},
-        {"variant": "QAT-C", "calib_mode": "esp_ppq", "freeze_act_scales": True, "lr": 1e-4, "self_kd_alpha": 0.75, "kure_lambda": 1e-3},
-    ]
+    def _get_base(source_key: str, use_cle: bool) -> tuple[torch.nn.Module, Path | None, dict[str, Any]]:
+        nonlocal cand_map
+        key = (source_key, use_cle)
+        if key in base_cache:
+            return base_cache[key]
+        if cand_map is None:
+            cand_map = {src: mod for src, mod, _ in _load_candidates(run_dir, name, cfg_override=cfg)}
+        if source_key not in cand_map:
+            raise FileNotFoundError(f"FP32 source {source_key!r} not found in {run_dir}")
+        fused_m, _ = fuse_model(cand_map[source_key], verify=True, tol=1e-5)
+        if use_cle:
+            fused_m, _, _ = apply_cle_auto(fused_m, tol=1e-5)
 
-    rows: list[dict[str, Any]] = []
-    emit(f"\n=== QAT Ablation Suite (source={rec_source}, run_cle={rec_cle}, cle_pairs={cle_pairs}) ===")
-    for v in variants:
-        tag = str(v["variant"])
+        diag_cand_dir = diag_dir / "candidates"
+        diag_tag = f"{source_key}_cle{int(use_cle)}"
+        diag_eval_p = diag_cand_dir / f"{diag_tag}.eval.json"
+        diag_esp_json = diag_cand_dir / f"{diag_tag}.json"
+        if not force_diag and diag_eval_p.is_file() and diag_esp_json.is_file():
+            ev_p0 = json.loads(diag_eval_p.read_text(encoding="utf-8"))
+            esp_p = diag_esp_json
+        else:
+            p0_onnx = ab_dir / f"{name}_base_{diag_tag}.onnx"
+            p0_json = ab_dir / f"{name}_base_{diag_tag}.eval.json"
+            p0_espdl = ab_dir / f"{name}_base_{diag_tag}.espdl"
+            export_onnx_safe(fused_m, p0_onnx)
+            _assert_clean_graph(p0_onnx)
+            ev_p0 = run_eval_val_subprocess(p0_onnx, p0_json, espdl_path=p0_espdl, device="cpu", n_val=run_cfg.eval_n_val)
+            esp_p = p0_espdl.with_suffix(".json")
+        base_cache[key] = (fused_m, esp_p if esp_p.is_file() else None, ev_p0)
+        return base_cache[key]
+
+    rows_by_tag: dict[str, dict[str, Any]] = {}
+    emit(f"\n=== QAT Ablation Suite (variants={requested}, force_diag={force_diag}, force_variants={force_variants}) ===")
+
+    # Scan existing cached variants + evaluate requested variants cleanly
+    for tag in ABLATION_ORDER:
+        spec = ABLATION_VARIANT_SPECS[tag]
+        eff_source = rec_source if spec["fp32_source"] is None else ("best_ema" if spec["fp32_source"] == "best_ema" else rec_source)
+        eff_cle = rec_cle if spec["run_cle"] is None else bool(spec["run_cle"])
         v_onnx = ab_dir / f"{name}_{tag}.onnx"
         v_json = ab_dir / f"{name}_{tag}.eval.json"
         v_espdl = ab_dir / f"{name}_{tag}.espdl"
         v_hist = ab_dir / f"{name}_{tag}_history.json"
+
+        in_requested = tag in requested
+        has_cached_eval = v_json.is_file() and v_onnx.is_file() and v_espdl.is_file()
+        if not in_requested:
+            if has_cached_eval:
+                ev = json.loads(v_json.read_text(encoding="utf-8"))
+                q_info = json.loads(v_hist.read_text(encoding="utf-8")) if v_hist.is_file() else prior_rows_by_tag.get(tag, {})
+                row = _build_ablation_row(
+                    tag,
+                    spec,
+                    fp32_source=str(q_info.get("fp32_source", eff_source)),
+                    run_cle=bool(q_info.get("run_cle", eff_cle)),
+                    qat_info=q_info,
+                    ev=ev,
+                    v_onnx=v_onnx,
+                    v_espdl=v_espdl,
+                    v_json=v_json,
+                    val_gate=run_cfg.competition_val_gate,
+                    cached=True,
+                )
+                rows_by_tag[tag] = row
+                emit(
+                    f"  [cached] {tag:<6} CLE={int(row['run_cle'])} 2S={int(row['two_stage'])} "
+                    f"FP32={row['val_fp32_pct']:5.2f}% Int8={row['val_int8_pct']:5.2f}% "
+                    f"scale={row['input_scale']} gate_ok={row['competition_gate_ok']}"
+                )
+            continue
+
+        if not force_variants and has_cached_eval:
+            ev = json.loads(v_json.read_text(encoding="utf-8"))
+            q_info = json.loads(v_hist.read_text(encoding="utf-8")) if v_hist.is_file() else prior_rows_by_tag.get(tag, {})
+            row = _build_ablation_row(
+                tag,
+                spec,
+                fp32_source=str(q_info.get("fp32_source", eff_source)),
+                run_cle=bool(q_info.get("run_cle", eff_cle)),
+                qat_info=q_info,
+                ev=ev,
+                v_onnx=v_onnx,
+                v_espdl=v_espdl,
+                v_json=v_json,
+                val_gate=run_cfg.competition_val_gate,
+                cached=True,
+            )
+            rows_by_tag[tag] = row
+            emit(
+                f"  [cached] {tag:<6} CLE={int(row['run_cle'])} 2S={int(row['two_stage'])} "
+                f"FP32={row['val_fp32_pct']:5.2f}% Int8={row['val_int8_pct']:5.2f}% "
+                f"scale={row['input_scale']} gate_ok={row['competition_gate_ok']}"
+            )
+            continue
+
+        # Fall back to rec_source if best_ema is absent in a partial folder
+        try:
+            base_mod, esp_json_p, _ = _get_base(eff_source, eff_cle)
+        except FileNotFoundError:
+            eff_source = rec_source
+            base_mod, esp_json_p, _ = _get_base(eff_source, eff_cle)
+        sp_loc = _get_splits()
+        s1_ep = int(spec["stage1_unfrozen_epochs"])
+        recalib_cb = None
+        if s1_ep > 0:
+            def _recalib(s1_mod: torch.nn.Module, _tag: str = tag) -> Path:
+                return recalibrate_with_esp_ppq(s1_mod, sp_loc["xcal"], ab_dir / "recalib_tmp", tag=f"{name}_{_tag}_s1")
+            recalib_cb = _recalib
+
         qat_m, qat_info = run_pot_qat(
             base_mod,
-            xtr,
-            ytr,
-            xva_eval,
-            yva_eval,
-            x_calib=xcal,
+            sp_loc["xtr"],
+            sp_loc["ytr"],
+            sp_loc["xva_eval"],
+            sp_loc["yva_eval"],
+            x_calib=sp_loc["xcal"],
             epochs=run_cfg.qat_epochs,
             bs=run_cfg.bs,
-            lr=float(v["lr"]),
+            lr=float(spec["lr"]),
             warmup_epochs=run_cfg.qat_warmup_epochs,
             seed=run_cfg.seed,
             quantize_aux_ops=run_cfg.qat_quantize_aux_ops,
-            freeze_act_scales=bool(v["freeze_act_scales"]),
-            calib_mode=str(v["calib_mode"]),
-            esp_ppq_json_path=esp_json_p if esp_json_p.is_file() else None,
-            self_kd_alpha=float(v["self_kd_alpha"]),
+            freeze_act_scales=bool(spec["freeze_act_scales"]),
+            calib_mode=str(spec["calib_mode"]),
+            esp_ppq_json_path=esp_json_p,
+            self_kd_alpha=float(spec["self_kd_alpha"]),
             self_kd_T=run_cfg.qat_self_kd_T,
-            kure_lambda=float(v["kure_lambda"]),
+            kure_lambda=float(spec["kure_lambda"]),
             qat_select_best_mode=run_cfg.qat_select_best_mode,
+            stage1_unfrozen_epochs=s1_ep,
+            stage1_lr=float(spec["stage1_lr"]),
+            recalibrate_callback=recalib_cb,
             padding_mode=run_cfg.padding_mode,
-            log=emit,
+            log=lambda _m: None,
         )
+        qat_info["fp32_source"] = eff_source
+        qat_info["run_cle"] = eff_cle
         export_onnx_safe(qat_m, v_onnx)
         _assert_clean_graph(v_onnx)
         atomic_write_text(v_hist, json.dumps(qat_info, indent=2))
         ev = run_eval_val_subprocess(v_onnx, v_json, espdl_path=v_espdl, device="cpu", n_val=run_cfg.eval_n_val)
-        rows.append(
-            {
-                "variant": tag,
-                "fp32_source": rec_source,
-                "run_cle": rec_cle,
-                "calib_mode": v["calib_mode"],
-                "freeze_act_scales": bool(v["freeze_act_scales"]),
-                "qat_lr": float(v["lr"]),
-                "self_kd_alpha": float(v["self_kd_alpha"]),
-                "kure_lambda": float(v["kure_lambda"]),
-                "best_branch": qat_info.get("best_branch"),
-                "best_epoch": qat_info.get("best_epoch"),
-                "epoch0_fakeq_pct": round(100.0 * float(qat_info.get("epoch0_val_acc", 0.0)), 2),
-                "best_fakeq_pct": round(100.0 * float(qat_info.get("best_qat_val_acc", 0.0)), 2),
-                "val_fp32_pct": round(100.0 * float(ev.get("acc_float", 0.0)), 2),
-                "val_int8_pct": round(100.0 * float(ev["acc_int8"]), 2),
-                "quant_drop_pp": ev.get("drop_fp32_int8_pp"),
-                "espdl_kib": ev.get("pesos_kib"),
-                "peak_sram_kib": ev.get("pico_activaciones_kib"),
-                "macs_m": ev.get("macs_m"),
-                "score": ev.get("score"),
-                "onnx_path": str(v_onnx),
-                "espdl_path": str(v_espdl),
-            }
+        row = _build_ablation_row(
+            tag,
+            spec,
+            fp32_source=eff_source,
+            run_cle=eff_cle,
+            qat_info=qat_info,
+            ev=ev,
+            v_onnx=v_onnx,
+            v_espdl=v_espdl,
+            v_json=v_json,
+            val_gate=run_cfg.competition_val_gate,
+            cached=False,
+        )
+        rows_by_tag[tag] = row
+        emit(
+            f"  [run]    {tag:<6} CLE={int(row['run_cle'])} 2S={int(row['two_stage'])} "
+            f"FP32={row['val_fp32_pct']:5.2f}% Int8={row['val_int8_pct']:5.2f}% "
+            f"scale={row['input_scale']} gate_ok={row['competition_gate_ok']} ({row['best_branch']}@{row['best_epoch']})"
         )
 
-    best_row = max(rows, key=lambda r: (r["val_int8_pct"], r["val_fp32_pct"]))
-    # Save CSV
+    rows = [rows_by_tag[t] for t in ABLATION_ORDER if t in rows_by_tag]
+    best_row = max(rows, key=lambda r: (float(r["val_int8"]), float(r["val_fp32_pct"])))
+
     csv_path = ab_dir / "qat_ablation_summary.csv"
     cols = list(rows[0].keys())
     tmp_csv = csv_path.with_suffix(".tmp.csv")
     with tmp_csv.open("w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=cols)
         w.writeheader()
-        w.writerows(rows)
+        for r in rows:
+            r_csv = dict(r)
+            r_csv["niveles"] = "|".join(r.get("niveles") or [])
+            w.writerow(r_csv)
     tmp_csv.replace(csv_path)
 
+    ev_base = {
+        "acc_int8": round(float(diag.get("best_ptq0_int8_val", 0.0)), 5),
+        "score": next((m.get("score") for m in diag.get("ptq0_matrix", []) if m.get("candidate") == diag.get("best_ptq0_candidate")), None),
+    }
     baselines = [
         {"variant": "PTQ-0 (selected)", "val_int8_pct": round(100.0 * float(ev_base["acc_int8"]), 2), "score": ev_base.get("score")},
-        {"variant": "EXP-01 ref", "val_int8_pct": 64.04, "score": 0.05921},
         {"variant": "EXP-03 Step 1 ref", "val_int8_pct": 62.34, "score": 0.05346},
+        {"variant": "EXP-01 plata.onnx", "val_int8_pct": 64.04, "score": 0.05921},
     ]
-    emit("\n--- QAT Ablation Comparison (val[512:] CPU esp-ppq) ---")
-    emit(f"{'Variant':<18} {'ValFP32%':>8} {'ValInt8%':>8} {'Drop(pp)':>9} {'Score':>8} {'Branch@Ep':>12}")
+
+    emit("\n--- Unified Comparison (val[512:] CPU esp-ppq) ---")
+    emit(f"{'Variant':<18} {'CLE':>3} {'2S':>2} {'Scale':>8} {'ValFP32%':>8} {'ValInt8%':>8} {'Drop(pp)':>9} {'Score':>8} {'Gate':>5}")
     for b in baselines:
-        emit(f"{b['variant']:<18} {'-':>8} {b['val_int8_pct']:>8.2f} {'-':>9} {str(b['score']):>8} {'-':>12}")
+        emit(f"{b['variant']:<18} {'-':>3} {'-':>2} {'-':>8} {'-':>8} {b['val_int8_pct']:>8.2f} {'-':>9} {str(b['score']):>8} {'-':>5}")
     for r in rows:
-        br = f"{r['best_branch']}@{r['best_epoch']}"
-        emit(f"{r['variant']:<18} {r['val_fp32_pct']:>8.2f} {r['val_int8_pct']:>8.2f} {str(r['quant_drop_pp']):>9} {str(r['score']):>8} {br:>12}")
+        sc = f"{r['input_scale']:.6f}" if r["input_scale"] is not None else "n/a"
+        emit(
+            f"{r['variant']:<18} {int(r['run_cle']):>3d} {int(r['two_stage']):>2d} {sc:>8} "
+            f"{r['val_fp32_pct']:>8.2f} {r['val_int8_pct']:>8.2f} {str(r['quant_drop_pp']):>9} "
+            f"{str(r['score']):>8} {str(r['competition_gate_ok']):>5}"
+        )
+
+    promoted = False
+    promotion_reason = "promote_if_gate_ok=False"
+    if promote_if_gate_ok:
+        promoted, promotion_reason = _promote_winning_ablation(run_cfg, run_dir, best_row)
+    emit(f"Promotion: {promotion_reason}")
 
     out = {
         "pipeline_version": PIPELINE_VERSION,
@@ -933,7 +1299,10 @@ def run_qat_ablation_suite(
         "variants": rows,
         "best_variant": best_row,
         "baselines": baselines,
-        "diag_summary_path": str(run_dir / "diag_transfer" / "diag_summary.json"),
+        "promoted": promoted,
+        "promoted_variant": best_row["variant"] if promoted else None,
+        "promotion_reason": promotion_reason,
+        "diag_summary_path": str(diag_json),
         "csv_path": str(csv_path),
         "test_split_used": False,
     }
@@ -967,6 +1336,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--qat-calib-mode", default="esp_ppq", choices=["esp_ppq", "kl", "abs_max"])
     ap.add_argument("--qat-self-kd-alpha", type=float, default=0.75)
     ap.add_argument("--kure-lambda", type=float, default=0.0)
+    ap.add_argument("--qat-stage1-unfrozen-epochs", type=int, default=0)
     ap.add_argument("--no-freeze-act-scales", action="store_true")
     ap.add_argument("--no-cle", action="store_true")
     ap.add_argument("--no-qat", action="store_true")
@@ -1004,6 +1374,7 @@ def main() -> int:
         qat_calib_mode=a.qat_calib_mode,
         qat_self_kd_alpha=a.qat_self_kd_alpha,
         kure_lambda=a.kure_lambda,
+        qat_stage1_unfrozen_epochs=a.qat_stage1_unfrozen_epochs,
         qat_freeze_act_scales=not a.no_freeze_act_scales,
         run_pot_qat=not a.no_qat,
         resume=not a.no_resume,

@@ -438,16 +438,17 @@ def apply_esp_ppq_scales(qat_model: nn.Module, scales_map: dict[str, Any]) -> in
     pool_idx = 0
     add_idx = 0
     for name, mod in qat_model.named_modules():
+        lookup = name.replace(".block.", ".")
         if isinstance(mod, PoTQuantConv2d):
-            if name in mod_in:
-                matched += _set_observer_scale(mod, mod_in[name])
+            if lookup in mod_in:
+                matched += _set_observer_scale(mod, mod_in[lookup])
         elif isinstance(mod, PoTQuantLinear):
-            if name in mod_in:
-                matched += _set_observer_scale(mod, mod_in[name])
-            if mod.out_q is not None and name in lin_out:
-                matched += _set_observer_scale(mod.out_q, lin_out[name])
+            if lookup in mod_in:
+                matched += _set_observer_scale(mod, mod_in[lookup])
+            if mod.out_q is not None and lookup in lin_out:
+                matched += _set_observer_scale(mod.out_q, lin_out[lookup])
         elif isinstance(mod, PoTQuantPool):
-            pair = pool_map.get(name)
+            pair = pool_map.get(lookup)
             if pair is None and pool_idx < len(pool_list):
                 pair = pool_list[pool_idx]
             pool_idx += 1
@@ -455,7 +456,7 @@ def apply_esp_ppq_scales(qat_model: nn.Module, scales_map: dict[str, Any]) -> in
                 matched += _set_observer_scale(mod.in_q, pair[0])
                 matched += _set_observer_scale(mod.out_q, pair[1])
         elif isinstance(mod, PoTQuantResidualBlock):
-            triple = add_map.get(name)
+            triple = add_map.get(lookup)
             if triple is None and add_idx < len(add_list):
                 triple = add_list[add_idx]
             add_idx += 1
@@ -464,6 +465,30 @@ def apply_esp_ppq_scales(qat_model: nn.Module, scales_map: dict[str, Any]) -> in
                 matched += _set_observer_scale(mod.skip_q, triple[1])
                 matched += _set_observer_scale(mod.out_q, triple[2])
     return matched
+
+
+def recalibrate_with_esp_ppq(
+    unwrapped_model: nn.Module,
+    x_calib: torch.Tensor,
+    work_dir: Path | str,
+    *,
+    tag: str = "stage1_recalib",
+) -> Path:
+    """Exports `unwrapped_model` to ONNX, calibrates CPU `esp-ppq` on `x_calib`, and returns `.json` path."""
+    work_dir_p = Path(work_dir)
+    work_dir_p.mkdir(parents=True, exist_ok=True)
+    evaluar.fijar_hashseed()
+    x_cpu = x_calib.detach().cpu()
+    calib_batches = [x_cpu[i : i + 32] for i in range(0, len(x_cpu), 32)]
+    onnx_p = work_dir_p / f"{tag}.onnx"
+    espdl_p = work_dir_p / f"{tag}.espdl"
+    export_onnx_safe(unwrapped_model, onnx_p)
+    with evaluar.silencio(True):
+        evaluar.cuantizar(onnx_p, espdl_p, calib_batches, "cpu")
+    json_p = espdl_p.with_suffix(".json")
+    if not json_p.is_file():
+        raise FileNotFoundError(f"esp-ppq recalibration did not produce {json_p}")
+    return json_p
 
 
 @torch.no_grad()
@@ -484,19 +509,11 @@ def calibrate_pot_qat_esp_ppq(
     except ImportError:
         return 0
 
-    evaluar.fijar_hashseed()
     unwrapped = unwrap_pot_qat(qat_model)
-    x_cpu = x_calib.detach().cpu()
-    calib_batches = [x_cpu[i : i + 32] for i in range(0, len(x_cpu), 32)]
     with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
-        tmp_onnx = tmp_dir / "calib_tmp.onnx"
-        tmp_espdl = tmp_dir / "calib_tmp.espdl"
-        export_onnx_safe(unwrapped, tmp_onnx)
-        with evaluar.silencio(True):
-            evaluar.cuantizar(tmp_onnx, tmp_espdl, calib_batches, "cpu")
-        json_p = tmp_espdl.with_suffix(".json")
-        if not json_p.is_file():
+        try:
+            json_p = recalibrate_with_esp_ppq(unwrapped, x_calib, tmp, tag="calib_tmp")
+        except FileNotFoundError:
             return 0
         return apply_esp_ppq_scales(qat_model, extract_esp_ppq_scales(json_p))
 
@@ -557,79 +574,52 @@ def _eval_acc(model: nn.Module, x: torch.Tensor, y: torch.Tensor, bs: int = 512)
     return ok / len(x)
 
 
-def run_pot_qat(
-    fused_fp32: nn.Module,
+def _select_qat_candidate(
+    qat_model: nn.Module, ema_model: nn.Module, acc_raw: float, acc_ema: float, mode: str
+) -> tuple[float, str, nn.Module]:
+    if mode == "max_raw_ema":
+        if acc_ema >= acc_raw:
+            return acc_ema, "ema", ema_model
+        return acc_raw, "raw", qat_model
+    if mode == "raw":
+        return acc_raw, "raw", qat_model
+    return acc_ema, "ema", ema_model
+
+
+def _run_qat_stage_loop(
+    qat_model: nn.Module,
+    teacher_fp32: nn.Module,
     xtr: torch.Tensor,
     ytr: torch.Tensor,
     xva_eval: torch.Tensor,
     yva_eval: torch.Tensor,
+    gen: torch.Generator,
     *,
-    epochs: int = 30,
-    bs: int = 128,
-    lr: float = 1e-4,
-    seed: int = 42,
-    device: str | None = None,
-    x_calib: torch.Tensor | None = None,
-    warmup_epochs: int = 3,
-    eta_min: float = 1e-6,
-    weight_decay: float = 1e-5,
-    grad_clip: float = 1.0,
-    ema_decay: float = 0.995,
-    quantize_aux_ops: bool = False,
-    freeze_act_scales: bool = True,
-    calib_mode: str = "esp_ppq",
-    esp_ppq_json_path: Path | str | None = None,
-    self_kd_alpha: float = 0.75,
-    self_kd_T: float = 3.0,
-    kure_lambda: float = 0.0,
-    qat_select_best_mode: str = "max_raw_ema",
-    padding_mode: str = "reflect",
-    log: Callable[[str], None] | None = None,
-) -> tuple[nn.Module, dict[str, Any]]:
-    """Hardened ESP32-S3 PoT-QAT v2 with esp-ppq/KL calibration, frozen scales, and KURE option."""
-    if calib_mode not in VALID_CALIB_MODES:
-        raise ValueError(f"Unsupported calib_mode={calib_mode!r}; expected one of {VALID_CALIB_MODES}")
-    if qat_select_best_mode not in VALID_SELECT_BEST_MODES:
-        raise ValueError(f"Unsupported qat_select_best_mode={qat_select_best_mode!r}; expected {VALID_SELECT_BEST_MODES}")
-
-    emit = log or (lambda msg: print(msg, flush=True))
-    _set_seeds(seed)
-    dev = device or str(xtr.device)
-    gen = make_aug_generator(dev, seed)
-    teacher_fp32 = copy.deepcopy(fused_fp32).to(dev).eval()
-    qat_model = wrap_pot_qat(fused_fp32, quantize_aux_ops=quantize_aux_ops).to(dev)
-
-    xcal = (x_calib if x_calib is not None else xtr[:512]).to(dev)
-    n_esp_matched = 0
-    if calib_mode == "esp_ppq":
-        n_esp_matched = calibrate_pot_qat_esp_ppq(qat_model, xcal, esp_ppq_json_path=esp_ppq_json_path, bs=bs)
-    elif calib_mode == "kl":
-        calibrate_pot_qat_kl(qat_model, xcal, bs=bs)
-    else:
-        calibrate_pot_qat(qat_model, xcal, bs=bs)
-
-    if freeze_act_scales:
-        for o in iter_pot_observers(qat_model):
-            o.freeze_scales = True
-
-    acc_ep0 = _eval_acc(qat_model, xva_eval, yva_eval)
-    best_acc = acc_ep0
-    best_epoch = 0
-    best_branch = "ep0"
-    best_state = {k: v.detach().cpu().clone() for k, v in qat_model.state_dict().items()}
-    history: list[dict[str, Any]] = [
-        {"epoch": 0, "lr": 0.0, "train_loss": None, "val_raw_acc": round(acc_ep0, 5), "val_qat_acc": round(acc_ep0, 5)}
-    ]
-    emit(
-        f"[pot-qat] epoch 0 calib={calib_mode} (esp_matched={n_esp_matched}, freeze={freeze_act_scales}) "
-        f"val[512:]={acc_ep0:.2%}"
-    )
-
+    epochs: int,
+    bs: int,
+    lr: float,
+    warmup_epochs: int,
+    eta_min: float,
+    weight_decay: float,
+    grad_clip: float,
+    ema_decay: float,
+    self_kd_alpha: float,
+    self_kd_T: float,
+    kure_lambda: float,
+    qat_select_best_mode: str,
+    padding_mode: str,
+    stage_label: str,
+    best_acc: float,
+    best_epoch: int,
+    best_branch: str,
+    best_state: dict[str, torch.Tensor],
+    history: list[dict[str, Any]],
+    emit: Callable[[str], None],
+) -> tuple[float, int, str, dict[str, torch.Tensor]]:
     opt = torch.optim.SGD(
         build_param_groups(qat_model, wd=weight_decay, wd_dw_mult=1.0), lr=lr, momentum=0.9, nesterov=True
     )
     ema = ModelEMA(qat_model, decay=ema_decay, copy_keys=("act_max", "initialized"))
-
     for ep in range(1, epochs + 1):
         cur_lr = lr_at_epoch(ep, epochs=epochs, lr=lr, warmup_epochs=warmup_epochs, eta_min=eta_min)
         for g in opt.param_groups:
@@ -657,31 +647,212 @@ def run_pot_qat(
         history.append(
             {
                 "epoch": ep,
+                "stage": stage_label,
                 "lr": cur_lr,
                 "train_loss": round(loss_sum / max(1, n_seen), 5),
                 "val_raw_acc": round(acc_raw, 5),
                 "val_qat_acc": round(acc_ema, 5),
             }
         )
-        if qat_select_best_mode == "max_raw_ema":
-            if acc_ema >= acc_raw:
-                cand_acc, cand_branch, cand_src = acc_ema, "ema", ema.ema
-            else:
-                cand_acc, cand_branch, cand_src = acc_raw, "raw", qat_model
-        elif qat_select_best_mode == "raw":
-            cand_acc, cand_branch, cand_src = acc_raw, "raw", qat_model
-        else:
-            cand_acc, cand_branch, cand_src = acc_ema, "ema", ema.ema
-
+        cand_acc, cand_branch, cand_src = _select_qat_candidate(
+            qat_model, ema.ema, acc_raw, acc_ema, qat_select_best_mode
+        )
         if cand_acc > best_acc:
             best_acc = cand_acc
             best_epoch = ep
             best_branch = cand_branch
             best_state = {k: v.detach().cpu().clone() for k, v in cand_src.state_dict().items()}
         emit(
-            f"[pot-qat] ep {ep:2d}/{epochs} lr={cur_lr:.2e} loss={loss_sum / max(1, n_seen):.4f} "
+            f"[pot-qat:{stage_label}] ep {ep:2d}/{epochs} lr={cur_lr:.2e} loss={loss_sum / max(1, n_seen):.4f} "
             f"| val[512:] raw={acc_raw:.2%} ema={acc_ema:.2%} (best={best_acc:.2%}@{best_epoch}:{best_branch})"
         )
+    return best_acc, best_epoch, best_branch, best_state
+
+
+def run_pot_qat(
+    fused_fp32: nn.Module,
+    xtr: torch.Tensor,
+    ytr: torch.Tensor,
+    xva_eval: torch.Tensor,
+    yva_eval: torch.Tensor,
+    *,
+    epochs: int = 30,
+    bs: int = 128,
+    lr: float = 1e-4,
+    seed: int = 42,
+    device: str | None = None,
+    x_calib: torch.Tensor | None = None,
+    warmup_epochs: int = 3,
+    eta_min: float = 1e-6,
+    weight_decay: float = 1e-5,
+    grad_clip: float = 1.0,
+    ema_decay: float = 0.995,
+    quantize_aux_ops: bool = False,
+    freeze_act_scales: bool = True,
+    calib_mode: str = "esp_ppq",
+    esp_ppq_json_path: Path | str | None = None,
+    self_kd_alpha: float = 0.75,
+    self_kd_T: float = 3.0,
+    kure_lambda: float = 0.0,
+    qat_select_best_mode: str = "max_raw_ema",
+    stage1_unfrozen_epochs: int = 0,
+    stage1_lr: float = 1e-4,
+    recalibrate_callback: Callable[[nn.Module], Path | str] | None = None,
+    padding_mode: str = "reflect",
+    log: Callable[[str], None] | None = None,
+) -> tuple[nn.Module, dict[str, Any]]:
+    """Hardened ESP32-S3 PoT-QAT v2/v3 with optional two-stage `esp-ppq` scale recalibration."""
+    if calib_mode not in VALID_CALIB_MODES:
+        raise ValueError(f"Unsupported calib_mode={calib_mode!r}; expected one of {VALID_CALIB_MODES}")
+    if qat_select_best_mode not in VALID_SELECT_BEST_MODES:
+        raise ValueError(f"Unsupported qat_select_best_mode={qat_select_best_mode!r}; expected {VALID_SELECT_BEST_MODES}")
+
+    emit = log or (lambda msg: print(msg, flush=True))
+    _set_seeds(seed)
+    dev = device or str(xtr.device)
+    gen = make_aug_generator(dev, seed)
+    teacher_fp32 = copy.deepcopy(fused_fp32).to(dev).eval()
+    qat_model = wrap_pot_qat(fused_fp32, quantize_aux_ops=quantize_aux_ops).to(dev)
+
+    xcal = (x_calib if x_calib is not None else xtr[:512]).to(dev)
+    n_esp_matched = 0
+    if calib_mode == "esp_ppq":
+        n_esp_matched = calibrate_pot_qat_esp_ppq(qat_model, xcal, esp_ppq_json_path=esp_ppq_json_path, bs=bs)
+    elif calib_mode == "kl":
+        calibrate_pot_qat_kl(qat_model, xcal, bs=bs)
+    else:
+        calibrate_pot_qat(qat_model, xcal, bs=bs)
+
+    observers = iter_pot_observers(qat_model)
+    ep0_scales = [float(compute_pot_scale(o.act_max).item()) for o in observers]
+    two_stage = bool(int(stage1_unfrozen_epochs) > 0 and recalibrate_callback is not None)
+    eff_freeze = True if two_stage else bool(freeze_act_scales)
+    if not two_stage and eff_freeze:
+        for o in observers:
+            o.freeze_scales = True
+
+    acc_ep0 = _eval_acc(qat_model, xva_eval, yva_eval)
+    best_acc = acc_ep0
+    best_epoch = 0
+    best_branch = "ep0"
+    best_state = {k: v.detach().cpu().clone() for k, v in qat_model.state_dict().items()}
+    history: list[dict[str, Any]] = [
+        {
+            "epoch": 0,
+            "stage": "stage1" if two_stage else "qat",
+            "lr": 0.0,
+            "train_loss": None,
+            "val_raw_acc": round(acc_ep0, 5),
+            "val_qat_acc": round(acc_ep0, 5),
+        }
+    ]
+    emit(
+        f"[pot-qat] epoch 0 calib={calib_mode} (esp_matched={n_esp_matched}, two_stage={two_stage}, "
+        f"freeze={eff_freeze}) val[512:]={acc_ep0:.2%}"
+    )
+
+    recalibrated_scales_matched = 0
+    recalibrated_scale_changes_count = 0
+    if two_stage:
+        for o in observers:
+            o.freeze_scales = False
+        s1_epochs = int(stage1_unfrozen_epochs)
+        s1_wu = min(2, max(0, s1_epochs - 1))
+        _, _, _, s1_best_state = _run_qat_stage_loop(
+            qat_model,
+            teacher_fp32,
+            xtr,
+            ytr,
+            xva_eval,
+            yva_eval,
+            gen,
+            epochs=s1_epochs,
+            bs=bs,
+            lr=stage1_lr,
+            warmup_epochs=s1_wu,
+            eta_min=max(eta_min, stage1_lr * 0.2),
+            weight_decay=weight_decay,
+            grad_clip=grad_clip,
+            ema_decay=ema_decay,
+            self_kd_alpha=self_kd_alpha,
+            self_kd_T=self_kd_T,
+            kure_lambda=0.0,
+            qat_select_best_mode=qat_select_best_mode,
+            padding_mode=padding_mode,
+            stage_label="stage1",
+            best_acc=acc_ep0,
+            best_epoch=0,
+            best_branch="ep0",
+            best_state=best_state,
+            history=history,
+            emit=emit,
+        )
+        qat_model.load_state_dict(s1_best_state)
+        s1_unwrapped = unwrap_pot_qat(qat_model)
+        refreshed_json = Path(recalibrate_callback(s1_unwrapped))
+        scales_map = extract_esp_ppq_scales(refreshed_json)
+        recalibrated_scales_matched = apply_esp_ppq_scales(qat_model, scales_map)
+        total_obs = len(observers)
+        if recalibrated_scales_matched != total_obs:
+            raise RuntimeError(
+                f"Stage-1 esp-ppq recalibration matched {recalibrated_scales_matched}/{total_obs} observers"
+            )
+        recalib_scales = [float(compute_pot_scale(o.act_max).item()) for o in observers]
+        recalibrated_scale_changes_count = sum(
+            1 for a, b in zip(ep0_scales, recalib_scales) if abs(a - b) > 1e-12
+        )
+        for o in observers:
+            o.freeze_scales = True
+        acc_s2_ep0 = _eval_acc(qat_model, xva_eval, yva_eval)
+        best_acc = acc_s2_ep0
+        best_epoch = 0
+        best_branch = "ep0"
+        best_state = {k: v.detach().cpu().clone() for k, v in qat_model.state_dict().items()}
+        history.append(
+            {
+                "epoch": 0,
+                "stage": "stage2",
+                "lr": 0.0,
+                "train_loss": None,
+                "val_raw_acc": round(acc_s2_ep0, 5),
+                "val_qat_acc": round(acc_s2_ep0, 5),
+            }
+        )
+        emit(
+            f"[pot-qat:stage2] recalibrated {recalibrated_scales_matched}/{total_obs} scales "
+            f"(changed={recalibrated_scale_changes_count}), frozen val[512:]={acc_s2_ep0:.2%}"
+        )
+
+    stage2_label = "stage2" if two_stage else "qat"
+    best_acc, best_epoch, best_branch, best_state = _run_qat_stage_loop(
+        qat_model,
+        teacher_fp32,
+        xtr,
+        ytr,
+        xva_eval,
+        yva_eval,
+        gen,
+        epochs=epochs,
+        bs=bs,
+        lr=lr,
+        warmup_epochs=warmup_epochs,
+        eta_min=eta_min,
+        weight_decay=weight_decay,
+        grad_clip=grad_clip,
+        ema_decay=ema_decay,
+        self_kd_alpha=self_kd_alpha,
+        self_kd_T=self_kd_T,
+        kure_lambda=kure_lambda,
+        qat_select_best_mode=qat_select_best_mode,
+        padding_mode=padding_mode,
+        stage_label=stage2_label,
+        best_acc=best_acc,
+        best_epoch=best_epoch,
+        best_branch=best_branch,
+        best_state=best_state,
+        history=history,
+        emit=emit,
+    )
 
     qat_model.load_state_dict(best_state)
     unwrapped = unwrap_pot_qat(qat_model)
@@ -691,14 +862,22 @@ def run_pot_qat(
         if len(mod._forward_hooks) != 0:
             raise AssertionError(f"unwrap_pot_qat left residual forward hook on {type(mod)}")
 
+    unwrapped_fp32_val = _eval_acc(unwrapped.to(dev), xva_eval, yva_eval)
+
     info = {
+        "two_stage": two_stage,
+        "stage1_epochs": int(stage1_unfrozen_epochs) if two_stage else 0,
+        "recalibrated_scales_matched": int(recalibrated_scales_matched),
+        "recalibrated_scale_changes_count": int(recalibrated_scale_changes_count),
         "best_qat_val_acc": best_acc,
+        "best_fakeq_val": best_acc,
         "epoch0_val_acc": acc_ep0,
+        "unwrapped_pytorch_fp32_val": unwrapped_fp32_val,
         "best_epoch": best_epoch,
         "best_branch": best_branch,
-        "floor_preserved": bool(best_acc >= acc_ep0),
+        "floor_preserved": bool(best_acc >= (acc_s2_ep0 if two_stage else acc_ep0)),
         "quantize_aux_ops": bool(quantize_aux_ops),
-        "freeze_act_scales": bool(freeze_act_scales),
+        "freeze_act_scales": eff_freeze,
         "calib_mode": calib_mode,
         "n_esp_ppq_matched": int(n_esp_matched),
         "self_kd_alpha": float(self_kd_alpha),

@@ -753,7 +753,7 @@ def test_notebook_has_no_emojis_and_fixed_bugs():
     assert "---no-deps" not in full
     ids = [c.get("id") for c in cells]
     assert ids.index("sec-7-static-header") < ids.index("sec-7-static-code")
-    assert 'REPO_BRANCH = "fix/phase4-cache-and-qat-pipeline"' in full
+    assert 'REPO_BRANCH = "aml-dev-phase4"' in full
     assert "+refs/heads/{REPO_BRANCH}:refs/remotes/origin/{REPO_BRANCH}" in full
     assert "add_gridspec(2, 2" in full
     assert "EPOCAS < 250" in full
