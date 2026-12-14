@@ -1,0 +1,902 @@
+{
+  "split": "test",
+  "models": {
+    "bronce": {
+      "label": "Bronce Deliverable (EXP-02a)",
+      "n_samples": 10000,
+      "acc_int8": 0.6357,
+      "correct_count": 6357,
+      "intra_superclass_errors": 1199,
+      "inter_superclass_errors": 2444,
+      "correct_pct": 63.57,
+      "intra_error_pct": 11.99,
+      "inter_error_pct": 24.44,
+      "worst_5_classes": [
+        {
+          "id": 55,
+          "name": "otter",
+          "superclass": "aquatic_mammals",
+          "recall": 0.28
+        },
+        {
+          "id": 72,
+          "name": "seal",
+          "superclass": "aquatic_mammals",
+          "recall": 0.3
+        },
+        {
+          "id": 35,
+          "name": "girl",
+          "superclass": "people",
+          "recall": 0.32
+        },
+        {
+          "id": 3,
+          "name": "bear",
+          "superclass": "large_carnivores",
+          "recall": 0.39
+        },
+        {
+          "id": 11,
+          "name": "boy",
+          "superclass": "people",
+          "recall": 0.39
+        }
+      ],
+      "best_5_classes": [
+        {
+          "id": 68,
+          "name": "road",
+          "superclass": "large_man-made_outdoor_things",
+          "recall": 0.95
+        },
+        {
+          "id": 48,
+          "name": "motorcycle",
+          "superclass": "vehicles_1",
+          "recall": 0.89
+        },
+        {
+          "id": 76,
+          "name": "skyscraper",
+          "superclass": "large_man-made_outdoor_things",
+          "recall": 0.87
+        },
+        {
+          "id": 0,
+          "name": "apple",
+          "superclass": "fruit_and_vegetables",
+          "recall": 0.87
+        },
+        {
+          "id": 94,
+          "name": "wardrobe",
+          "superclass": "household_furniture",
+          "recall": 0.86
+        }
+      ],
+      "top_20_confused_pairs": [
+        {
+          "true_id": 52,
+          "pred_id": 47,
+          "true_name": "oak_tree",
+          "pred_name": "maple_tree",
+          "count": 26,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 35,
+          "pred_id": 98,
+          "true_name": "girl",
+          "pred_name": "woman",
+          "count": 19,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 11,
+          "pred_id": 2,
+          "true_name": "boy",
+          "pred_name": "baby",
+          "count": 18,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 98,
+          "pred_id": 46,
+          "true_name": "woman",
+          "pred_name": "man",
+          "count": 17,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 99,
+          "pred_id": 78,
+          "true_name": "worm",
+          "pred_name": "snake",
+          "count": 16,
+          "true_superclass": "non-insect_invertebrates",
+          "pred_superclass": "reptiles",
+          "same_superclass": false
+        },
+        {
+          "true_id": 10,
+          "pred_id": 61,
+          "true_name": "bowl",
+          "pred_name": "plate",
+          "count": 15,
+          "true_superclass": "food_containers",
+          "pred_superclass": "food_containers",
+          "same_superclass": true
+        },
+        {
+          "true_id": 73,
+          "pred_id": 67,
+          "true_name": "shark",
+          "pred_name": "ray",
+          "count": 15,
+          "true_superclass": "fish",
+          "pred_superclass": "fish",
+          "same_superclass": true
+        },
+        {
+          "true_id": 11,
+          "pred_id": 46,
+          "true_name": "boy",
+          "pred_name": "man",
+          "count": 14,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 13,
+          "pred_id": 81,
+          "true_name": "bus",
+          "pred_name": "streetcar",
+          "count": 14,
+          "true_superclass": "vehicles_1",
+          "pred_superclass": "vehicles_2",
+          "same_superclass": false
+        },
+        {
+          "true_id": 35,
+          "pred_id": 2,
+          "true_name": "girl",
+          "pred_name": "baby",
+          "count": 14,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 47,
+          "pred_id": 52,
+          "true_name": "maple_tree",
+          "pred_name": "oak_tree",
+          "count": 14,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 96,
+          "pred_id": 47,
+          "true_name": "willow_tree",
+          "pred_name": "maple_tree",
+          "count": 14,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 7,
+          "pred_id": 24,
+          "true_name": "beetle",
+          "pred_name": "cockroach",
+          "count": 13,
+          "true_superclass": "insects",
+          "pred_superclass": "insects",
+          "same_superclass": true
+        },
+        {
+          "true_id": 35,
+          "pred_id": 11,
+          "true_name": "girl",
+          "pred_name": "boy",
+          "count": 13,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 59,
+          "pred_id": 52,
+          "true_name": "pine_tree",
+          "pred_name": "oak_tree",
+          "count": 13,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 72,
+          "pred_id": 55,
+          "true_name": "seal",
+          "pred_name": "otter",
+          "count": 13,
+          "true_superclass": "aquatic_mammals",
+          "pred_superclass": "aquatic_mammals",
+          "same_superclass": true
+        },
+        {
+          "true_id": 81,
+          "pred_id": 90,
+          "true_name": "streetcar",
+          "pred_name": "train",
+          "count": 13,
+          "true_superclass": "vehicles_2",
+          "pred_superclass": "vehicles_1",
+          "same_superclass": false
+        },
+        {
+          "true_id": 83,
+          "pred_id": 53,
+          "true_name": "sweet_pepper",
+          "pred_name": "orange",
+          "count": 13,
+          "true_superclass": "fruit_and_vegetables",
+          "pred_superclass": "fruit_and_vegetables",
+          "same_superclass": true
+        },
+        {
+          "true_id": 46,
+          "pred_id": 11,
+          "true_name": "man",
+          "pred_name": "boy",
+          "count": 12,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 11,
+          "pred_id": 98,
+          "true_name": "boy",
+          "pred_name": "woman",
+          "count": 11,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        }
+      ],
+      "coarse_recall": {
+        "aquatic_mammals": 0.596,
+        "fish": 0.758,
+        "flowers": 0.86,
+        "food_containers": 0.782,
+        "fruit_and_vegetables": 0.83,
+        "household_electrical_devices": 0.746,
+        "household_furniture": 0.822,
+        "insects": 0.792,
+        "large_carnivores": 0.66,
+        "large_man-made_outdoor_things": 0.866,
+        "large_natural_outdoor_scenes": 0.832,
+        "large_omnivores_and_herbivores": 0.718,
+        "medium_mammals": 0.656,
+        "non-insect_invertebrates": 0.648,
+        "people": 0.822,
+        "reptiles": 0.578,
+        "small_mammals": 0.622,
+        "trees": 0.898,
+        "vehicles_1": 0.848,
+        "vehicles_2": 0.778
+      }
+    },
+    "plata": {
+      "label": "Plata Deliverable (EXP-01, Comp. Best)",
+      "n_samples": 10000,
+      "acc_int8": 0.636,
+      "correct_count": 6360,
+      "intra_superclass_errors": 1197,
+      "inter_superclass_errors": 2443,
+      "correct_pct": 63.6,
+      "intra_error_pct": 11.97,
+      "inter_error_pct": 24.43,
+      "worst_5_classes": [
+        {
+          "id": 72,
+          "name": "seal",
+          "superclass": "aquatic_mammals",
+          "recall": 0.3
+        },
+        {
+          "id": 35,
+          "name": "girl",
+          "superclass": "people",
+          "recall": 0.31
+        },
+        {
+          "id": 55,
+          "name": "otter",
+          "superclass": "aquatic_mammals",
+          "recall": 0.31
+        },
+        {
+          "id": 64,
+          "name": "possum",
+          "superclass": "medium_mammals",
+          "recall": 0.34
+        },
+        {
+          "id": 98,
+          "name": "woman",
+          "superclass": "people",
+          "recall": 0.34
+        }
+      ],
+      "best_5_classes": [
+        {
+          "id": 94,
+          "name": "wardrobe",
+          "superclass": "household_furniture",
+          "recall": 0.96
+        },
+        {
+          "id": 48,
+          "name": "motorcycle",
+          "superclass": "vehicles_1",
+          "recall": 0.9
+        },
+        {
+          "id": 0,
+          "name": "apple",
+          "superclass": "fruit_and_vegetables",
+          "recall": 0.9
+        },
+        {
+          "id": 76,
+          "name": "skyscraper",
+          "superclass": "large_man-made_outdoor_things",
+          "recall": 0.88
+        },
+        {
+          "id": 60,
+          "name": "plain",
+          "superclass": "large_natural_outdoor_scenes",
+          "recall": 0.88
+        }
+      ],
+      "top_20_confused_pairs": [
+        {
+          "true_id": 98,
+          "pred_id": 35,
+          "true_name": "woman",
+          "pred_name": "girl",
+          "count": 20,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 11,
+          "pred_id": 2,
+          "true_name": "boy",
+          "pred_name": "baby",
+          "count": 18,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 13,
+          "pred_id": 81,
+          "true_name": "bus",
+          "pred_name": "streetcar",
+          "count": 18,
+          "true_superclass": "vehicles_1",
+          "pred_superclass": "vehicles_2",
+          "same_superclass": false
+        },
+        {
+          "true_id": 26,
+          "pred_id": 45,
+          "true_name": "cra",
+          "pred_name": "lobster",
+          "count": 17,
+          "true_superclass": "non-insect_invertebrates",
+          "pred_superclass": "non-insect_invertebrates",
+          "same_superclass": true
+        },
+        {
+          "true_id": 35,
+          "pred_id": 2,
+          "true_name": "girl",
+          "pred_name": "baby",
+          "count": 17,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 47,
+          "pred_id": 52,
+          "true_name": "maple_tree",
+          "pred_name": "oak_tree",
+          "count": 17,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 95,
+          "pred_id": 30,
+          "true_name": "whale",
+          "pred_name": "dolphin",
+          "count": 17,
+          "true_superclass": "aquatic_mammals",
+          "pred_superclass": "aquatic_mammals",
+          "same_superclass": true
+        },
+        {
+          "true_id": 99,
+          "pred_id": 78,
+          "true_name": "worm",
+          "pred_name": "snake",
+          "count": 16,
+          "true_superclass": "non-insect_invertebrates",
+          "pred_superclass": "reptiles",
+          "same_superclass": false
+        },
+        {
+          "true_id": 35,
+          "pred_id": 11,
+          "true_name": "girl",
+          "pred_name": "boy",
+          "count": 15,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 72,
+          "pred_id": 55,
+          "true_name": "seal",
+          "pred_name": "otter",
+          "count": 15,
+          "true_superclass": "aquatic_mammals",
+          "pred_superclass": "aquatic_mammals",
+          "same_superclass": true
+        },
+        {
+          "true_id": 96,
+          "pred_id": 47,
+          "true_name": "willow_tree",
+          "pred_name": "maple_tree",
+          "count": 15,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 10,
+          "pred_id": 61,
+          "true_name": "bowl",
+          "pred_name": "plate",
+          "count": 14,
+          "true_superclass": "food_containers",
+          "pred_superclass": "food_containers",
+          "same_superclass": true
+        },
+        {
+          "true_id": 30,
+          "pred_id": 95,
+          "true_name": "dolphin",
+          "pred_name": "whale",
+          "count": 14,
+          "true_superclass": "aquatic_mammals",
+          "pred_superclass": "aquatic_mammals",
+          "same_superclass": true
+        },
+        {
+          "true_id": 35,
+          "pred_id": 46,
+          "true_name": "girl",
+          "pred_name": "man",
+          "count": 14,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 52,
+          "pred_id": 47,
+          "true_name": "oak_tree",
+          "pred_name": "maple_tree",
+          "count": 14,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 11,
+          "pred_id": 46,
+          "true_name": "boy",
+          "pred_name": "man",
+          "count": 13,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 59,
+          "pred_id": 52,
+          "true_name": "pine_tree",
+          "pred_name": "oak_tree",
+          "count": 13,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 73,
+          "pred_id": 30,
+          "true_name": "shark",
+          "pred_name": "dolphin",
+          "count": 13,
+          "true_superclass": "fish",
+          "pred_superclass": "aquatic_mammals",
+          "same_superclass": false
+        },
+        {
+          "true_id": 73,
+          "pred_id": 67,
+          "true_name": "shark",
+          "pred_name": "ray",
+          "count": 13,
+          "true_superclass": "fish",
+          "pred_superclass": "fish",
+          "same_superclass": true
+        },
+        {
+          "true_id": 11,
+          "pred_id": 35,
+          "true_name": "boy",
+          "pred_name": "girl",
+          "count": 12,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        }
+      ],
+      "coarse_recall": {
+        "aquatic_mammals": 0.64,
+        "fish": 0.724,
+        "flowers": 0.878,
+        "food_containers": 0.768,
+        "fruit_and_vegetables": 0.834,
+        "household_electrical_devices": 0.706,
+        "household_furniture": 0.834,
+        "insects": 0.784,
+        "large_carnivores": 0.712,
+        "large_man-made_outdoor_things": 0.858,
+        "large_natural_outdoor_scenes": 0.858,
+        "large_omnivores_and_herbivores": 0.716,
+        "medium_mammals": 0.626,
+        "non-insect_invertebrates": 0.646,
+        "people": 0.804,
+        "reptiles": 0.582,
+        "small_mammals": 0.634,
+        "trees": 0.906,
+        "vehicles_1": 0.802,
+        "vehicles_2": 0.802
+      }
+    },
+    "oro": {
+      "label": "Oro Deliverable (EXP-06a)",
+      "n_samples": 10000,
+      "acc_int8": 0.588,
+      "correct_count": 5880,
+      "intra_superclass_errors": 1225,
+      "inter_superclass_errors": 2895,
+      "correct_pct": 58.8,
+      "intra_error_pct": 12.25,
+      "inter_error_pct": 28.95,
+      "worst_5_classes": [
+        {
+          "id": 55,
+          "name": "otter",
+          "superclass": "aquatic_mammals",
+          "recall": 0.19
+        },
+        {
+          "id": 80,
+          "name": "squirrel",
+          "superclass": "small_mammals",
+          "recall": 0.28
+        },
+        {
+          "id": 44,
+          "name": "lizard",
+          "superclass": "reptiles",
+          "recall": 0.29
+        },
+        {
+          "id": 50,
+          "name": "mouse",
+          "superclass": "small_mammals",
+          "recall": 0.3
+        },
+        {
+          "id": 98,
+          "name": "woman",
+          "superclass": "people",
+          "recall": 0.3
+        }
+      ],
+      "best_5_classes": [
+        {
+          "id": 76,
+          "name": "skyscraper",
+          "superclass": "large_man-made_outdoor_things",
+          "recall": 0.87
+        },
+        {
+          "id": 68,
+          "name": "road",
+          "superclass": "large_man-made_outdoor_things",
+          "recall": 0.86
+        },
+        {
+          "id": 56,
+          "name": "palm_tree",
+          "superclass": "trees",
+          "recall": 0.83
+        },
+        {
+          "id": 48,
+          "name": "motorcycle",
+          "superclass": "vehicles_1",
+          "recall": 0.83
+        },
+        {
+          "id": 60,
+          "name": "plain",
+          "superclass": "large_natural_outdoor_scenes",
+          "recall": 0.82
+        }
+      ],
+      "top_20_confused_pairs": [
+        {
+          "true_id": 35,
+          "pred_id": 98,
+          "true_name": "girl",
+          "pred_name": "woman",
+          "count": 21,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 47,
+          "pred_id": 52,
+          "true_name": "maple_tree",
+          "pred_name": "oak_tree",
+          "count": 20,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 98,
+          "pred_id": 35,
+          "true_name": "woman",
+          "pred_name": "girl",
+          "count": 20,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 11,
+          "pred_id": 2,
+          "true_name": "boy",
+          "pred_name": "baby",
+          "count": 17,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 30,
+          "pred_id": 95,
+          "true_name": "dolphin",
+          "pred_name": "whale",
+          "count": 17,
+          "true_superclass": "aquatic_mammals",
+          "pred_superclass": "aquatic_mammals",
+          "same_superclass": true
+        },
+        {
+          "true_id": 59,
+          "pred_id": 52,
+          "true_name": "pine_tree",
+          "pred_name": "oak_tree",
+          "count": 17,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 96,
+          "pred_id": 47,
+          "true_name": "willow_tree",
+          "pred_name": "maple_tree",
+          "count": 16,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 52,
+          "pred_id": 47,
+          "true_name": "oak_tree",
+          "pred_name": "maple_tree",
+          "count": 15,
+          "true_superclass": "trees",
+          "pred_superclass": "trees",
+          "same_superclass": true
+        },
+        {
+          "true_id": 72,
+          "pred_id": 55,
+          "true_name": "seal",
+          "pred_name": "otter",
+          "count": 15,
+          "true_superclass": "aquatic_mammals",
+          "pred_superclass": "aquatic_mammals",
+          "same_superclass": true
+        },
+        {
+          "true_id": 35,
+          "pred_id": 11,
+          "true_name": "girl",
+          "pred_name": "boy",
+          "count": 14,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 71,
+          "pred_id": 23,
+          "true_name": "sea",
+          "pred_name": "cloud",
+          "count": 14,
+          "true_superclass": "large_natural_outdoor_scenes",
+          "pred_superclass": "large_natural_outdoor_scenes",
+          "same_superclass": true
+        },
+        {
+          "true_id": 73,
+          "pred_id": 67,
+          "true_name": "shark",
+          "pred_name": "ray",
+          "count": 14,
+          "true_superclass": "fish",
+          "pred_superclass": "fish",
+          "same_superclass": true
+        },
+        {
+          "true_id": 92,
+          "pred_id": 62,
+          "true_name": "tulip",
+          "pred_name": "poppy",
+          "count": 14,
+          "true_superclass": "flowers",
+          "pred_superclass": "flowers",
+          "same_superclass": true
+        },
+        {
+          "true_id": 46,
+          "pred_id": 11,
+          "true_name": "man",
+          "pred_name": "boy",
+          "count": 13,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 73,
+          "pred_id": 30,
+          "true_name": "shark",
+          "pred_name": "dolphin",
+          "count": 13,
+          "true_superclass": "fish",
+          "pred_superclass": "aquatic_mammals",
+          "same_superclass": false
+        },
+        {
+          "true_id": 95,
+          "pred_id": 30,
+          "true_name": "whale",
+          "pred_name": "dolphin",
+          "count": 13,
+          "true_superclass": "aquatic_mammals",
+          "pred_superclass": "aquatic_mammals",
+          "same_superclass": true
+        },
+        {
+          "true_id": 98,
+          "pred_id": 46,
+          "true_name": "woman",
+          "pred_name": "man",
+          "count": 13,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 99,
+          "pred_id": 78,
+          "true_name": "worm",
+          "pred_name": "snake",
+          "count": 13,
+          "true_superclass": "non-insect_invertebrates",
+          "pred_superclass": "reptiles",
+          "same_superclass": false
+        },
+        {
+          "true_id": 11,
+          "pred_id": 46,
+          "true_name": "boy",
+          "pred_name": "man",
+          "count": 12,
+          "true_superclass": "people",
+          "pred_superclass": "people",
+          "same_superclass": true
+        },
+        {
+          "true_id": 13,
+          "pred_id": 81,
+          "true_name": "bus",
+          "pred_name": "streetcar",
+          "count": 12,
+          "true_superclass": "vehicles_1",
+          "pred_superclass": "vehicles_2",
+          "same_superclass": false
+        }
+      ],
+      "coarse_recall": {
+        "aquatic_mammals": 0.56,
+        "fish": 0.694,
+        "flowers": 0.832,
+        "food_containers": 0.712,
+        "fruit_and_vegetables": 0.792,
+        "household_electrical_devices": 0.692,
+        "household_furniture": 0.75,
+        "insects": 0.726,
+        "large_carnivores": 0.646,
+        "large_man-made_outdoor_things": 0.838,
+        "large_natural_outdoor_scenes": 0.85,
+        "large_omnivores_and_herbivores": 0.652,
+        "medium_mammals": 0.606,
+        "non-insect_invertebrates": 0.612,
+        "people": 0.782,
+        "reptiles": 0.526,
+        "small_mammals": 0.51,
+        "trees": 0.91,
+        "vehicles_1": 0.764,
+        "vehicles_2": 0.756
+      }
+    }
+  }
+}
