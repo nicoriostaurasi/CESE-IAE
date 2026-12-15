@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CIFAR-100 · ESP32-S3</title>
+<style>
+:root{color-scheme:dark;--bg:#111413;--panel:#1b211e;--border:#35433a;--text:#eef4e9;--muted:#b1bfb4;--accent:#bef47b;--ink:#18220d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}main{max-width:960px;margin:auto;padding:42px 24px 56px}
+header{padding:12px 0 26px;border-bottom:1px solid var(--border)}.device{font:600 13px ui-monospace,monospace;color:var(--accent)}h1{margin:8px 0 0;font-size:clamp(36px,6vw,60px);letter-spacing:-.06em;line-height:1.05}h2{margin:0 0 14px;font-size:19px;letter-spacing:-.02em}p{margin:7px 0;color:var(--muted)}
+.models{padding:24px 0}.model-list{display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr))}.model{min-height:78px;text-align:left}.model strong,.model small{display:block}.model small{margin-top:3px;color:var(--muted);font-weight:400}.model[aria-pressed=true]{border-color:var(--accent);background:#273429;color:var(--accent)}
+.panel{border:1px solid var(--border);border-radius:14px;background:var(--panel);padding:20px}.work{display:grid;grid-template-columns:1.08fr 1fr;gap:14px}.image-area{display:grid;place-items:center;min-height:178px;border:1px dashed var(--border);border-radius:10px;background:#141916;color:var(--muted);overflow:hidden;text-align:center}.image-area img{width:178px;height:178px;object-fit:cover}.image-area [hidden]{display:none}
+input,select,button{font:inherit;color:inherit}input[type=file]{width:100%;margin:12px 0}input[type=file]::file-selector-button,select,button{border:1px solid var(--border);background:#232c25;border-radius:8px;padding:8px 12px;color:var(--text)}button{font-weight:650;cursor:pointer}button:disabled{cursor:default;opacity:.64}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.primary{width:100%;background:var(--accent);color:var(--ink);border-color:transparent}
+.result p{min-height:25px}.result ol{margin:10px 0 4px;padding:0;list-style:none}.result li{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--border);padding:10px 0;text-transform:capitalize}.result li:first-child{color:var(--accent);font-weight:700}.result-data{font:13px ui-monospace,monospace;color:var(--muted)}details{margin-top:14px}summary{cursor:pointer;font-weight:650}.upload{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.upload input{width:auto;max-width:100%;flex:1;margin:0}.notice{margin:12px 0 0;min-height:24px}.notice.error{color:#ffad9f}@media(max-width:620px){main{padding:24px 14px}.work{grid-template-columns:1fr}.panel{padding:15px}.model{padding:8px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="device">CESE · ESP32-S3</div><h1>Clasificador CIFAR-100</h1><p>Elegí un modelo y mandá una imagen al ESP32-S3.</p></header>
+<section class="models" aria-labelledby="model-title">
+<h2 id="model-title">Modelo activo</h2>
+<div class="model-list">
+<button type="button" class="model" data-model="bronce" aria-pressed="false" disabled><strong>Bronce</strong><small>Consultando…</small></button>
+<button type="button" class="model" data-model="plata" aria-pressed="false" disabled><strong>Plata</strong><small>Consultando…</small></button>
+<button type="button" class="model" data-model="oro" aria-pressed="false" disabled><strong>Oro</strong><small>Consultando…</small></button>
+</div>
+</section>
+<div class="work">
+<section class="panel" aria-labelledby="image-title">
+<h2 id="image-title">Imagen</h2>
+<div class="image-area"><span id="placeholder">Elegí una imagen para ver la vista previa</span><img id="preview" alt="Recorte central que se enviará a la placa" hidden></div>
+<input type="file" id="image" accept="image/*" aria-label="Imagen para clasificar">
+<button class="primary" type="button" id="infer" disabled>Clasificar en la placa</button>
+</section>
+<section class="panel result" aria-labelledby="result-title">
+<h2 id="result-title">Predicción</h2>
+<p id="result-state">Esperando una imagen.</p>
+<ol id="top"></ol><div class="result-data" id="meta"></div>
+</section>
+</div>
+<details class="panel">
+<summary>Cargar un modelo entregado</summary>
+<div class="upload">
+<label for="slot">Modelo</label>
+<select id="slot"><option value="bronce">Bronce</option><option value="plata">Plata</option><option value="oro">Oro</option></select>
+<input type="file" id="model-file" accept=".espdl" aria-label="Archivo ESP-DL">
+<button type="button" id="upload" disabled>Cargar .espdl</button>
+</div>
+</details>
+<p id="notice" class="notice" role="status" aria-live="polite"></p>
+</main>
+<script>
+'use strict';
+const labels = [
+'apple','aquarium fish','baby','bear','beaver','bed','bee','beetle','bicycle','bottle',
+'bowl','boy','bridge','bus','butterfly','camel','can','castle','caterpillar','cattle',
+'chair','chimpanzee','clock','cloud','cockroach','couch','crab','crocodile','cup','dinosaur',
+'dolphin','elephant','flatfish','forest','fox','girl','hamster','house','kangaroo','keyboard',
+'lamp','lawn mower','leopard','lion','lizard','lobster','man','maple tree','motorcycle','mountain',
+'mouse','mushroom','oak tree','orange','orchid','otter','palm tree','pear','pickup truck','pine tree',
+'plain','plate','poppy','porcupine','possum','rabbit','raccoon','ray','road','rocket',
+'rose','sea','seal','shark','shrew','skunk','skyscraper','snail','snake','spider',
+'squirrel','streetcar','sunflower','sweet pepper','table','tank','telephone','television','tiger','tractor',
+'train','trout','tulip','turtle','wardrobe','whale','willow tree','wolf','woman','worm'
+];
+
+const byId = id => document.getElementById(id);
+const modelButtons = [...document.querySelectorAll('.model')];
+const imageInput = byId('image');
+const modelFile = byId('model-file');
+const inferButton = byId('infer');
+const uploadButton = byId('upload');
+const preview = byId('preview');
+const notice = byId('notice');
+const predictions = byId('top');
+const resultState = byId('result-state');
+const meta = byId('meta');
+let state = {active: '', models: {}};
+let busy = false;
+let imageUrl;
+
+function render() {
+    for (const button of modelButtons) {
+        const id = button.dataset.model;
+        const active = state.active === id;
+        const available = state.models[id];
+        button.disabled = busy || !available || active;
+        button.setAttribute('aria-pressed', String(active));
+        button.querySelector('small').textContent = active ? 'Activo' : available ? 'Disponible' : 'Por cargar';
+    }
+    imageInput.disabled = busy;
+    byId('slot').disabled = busy;
+    modelFile.disabled = busy;
+    inferButton.disabled = busy || !state.active || !imageInput.files.length;
+    uploadButton.disabled = busy || !modelFile.files.length;
+}
+
+function clearResult(message) {
+    predictions.replaceChildren();
+    meta.textContent = '';
+    resultState.textContent = message;
+}
+
+async function request(path, options) {
+    const response = await fetch(path, options);
+    if (!response.ok) {
+        throw new Error((await response.text()).trim() || `Error HTTP ${response.status}`);
+    }
+    return response.json();
+}
+
+async function perform(message, action) {
+    if (busy) return;
+    busy = true;
+    notice.classList.remove('error');
+    notice.textContent = message;
+    render();
+    try {
+        await action();
+        notice.textContent = '';
+    } catch (error) {
+        notice.textContent = error.message;
+        notice.classList.add('error');
+    } finally {
+        busy = false;
+        render();
+    }
+}
+
+async function encodeImage(file) {
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 32;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    try {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, 32, 32);
+        const side = Math.min(bitmap.width, bitmap.height);
+        ctx.drawImage(bitmap, (bitmap.width-side)/2, (bitmap.height-side)/2, side, side, 0, 0, 32, 32);
+        const rgba = ctx.getImageData(0, 0, 32, 32).data;
+        const rgb = new Uint8Array(3072);
+        for (let src = 0, dst = 0; src < rgba.length; src += 4) {
+            rgb[dst++] = rgba[src];
+            rgb[dst++] = rgba[src + 1];
+            rgb[dst++] = rgba[src + 2];
+        }
+        return rgb;
+    } finally {
+        bitmap.close();
+    }
+}
+
+for (const button of modelButtons) {
+    button.addEventListener('click', () => perform('Cambiando modelo…', async () => {
+        try {
+            state = await request('/api/select?model=' + button.dataset.model, {method: 'POST'});
+            clearResult('Modelo seleccionado. Podés clasificar la misma imagen.');
+        } catch (error) {
+            state = await request('/api/models').catch(() => state);
+            throw error;
+        }
+    }));
+}
+
+imageInput.addEventListener('change', () => {
+    if (imageUrl) URL.revokeObjectURL(imageUrl);
+    const file = imageInput.files[0];
+    imageUrl = file ? URL.createObjectURL(file) : undefined;
+    if (file) preview.src = imageUrl;
+    else preview.removeAttribute('src');
+    preview.hidden = !file;
+    byId('placeholder').hidden = Boolean(file);
+    clearResult(file ? 'Imagen lista para clasificar.' : 'Esperando una imagen.');
+    render();
+});
+
+modelFile.addEventListener('change', render);
+uploadButton.addEventListener('click', () => perform('Verificando y guardando el modelo…', async () => {
+    const slot = byId('slot').value;
+    const file = modelFile.files[0];
+    state = await request('/api/upload?model=' + slot, {method: 'POST', body: file});
+    modelFile.value = '';
+}));
+
+inferButton.addEventListener('click', () => perform('Clasificando en ESP32-S3…', async () => {
+    const rgb = await encodeImage(imageInput.files[0]);
+    const result = await request('/api/infer', {method: 'POST', body: rgb});
+    predictions.replaceChildren(...result.top.map(({id, prob}) => {
+        const row = document.createElement('li');
+        const name = document.createElement('span');
+        const score = document.createElement('span');
+        name.textContent = labels[id] ?? `Clase ${id}`;
+        score.textContent = new Intl.NumberFormat('es-AR', {style: 'percent', maximumFractionDigits: 1}).format(prob);
+        row.append(name, score);
+        return row;
+    }));
+    resultState.textContent = 'Tres clases con mayor puntaje.';
+    meta.textContent = `${result.model.toUpperCase()} · ${result.latency_ms.toFixed(2)} ms de inferencia`;
+}));
+
+perform('Conectando con la placa…', async () => { state = await request('/api/models'); });
+</script>
+</body>
+</html>

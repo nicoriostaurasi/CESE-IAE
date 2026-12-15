@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.3,<6"
+  espressif/esp-dl: "==3.3.9"
+  espressif/mdns: "^1.8.0"

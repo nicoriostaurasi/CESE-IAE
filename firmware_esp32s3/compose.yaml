@@ -1,0 +1,7 @@
+services:
+  idf:
+    image: espressif/idf:v5.5.2
+    working_dir: /project
+    volumes:
+      - .:/project
+    command: ["idf.py", "-B", "build-docker", "build"]

@@ -1,0 +1,4 @@
+services:
+  idf:
+    devices:
+      - "${ESPPORT:-/dev/ttyACM0}:/dev/esp32"

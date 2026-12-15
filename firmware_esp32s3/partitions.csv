@@ -1,0 +1,8 @@
+# Name,         Type, SubType, Offset, Size, Flags
+nvs,            data, nvs,     0x9000,  24K,
+phy_init,       data, phy,           ,   4K,
+factory,        app,  factory,       ,   3M,
+modelo_bronce,  data, 0x40,          , 160K,
+modelo_plata,   data, 0x40,          , 128K,
+modelo_oro,     data, 0x40,          ,  64K,
+modelo_tmp,     data, 0x40,          , 160K,
