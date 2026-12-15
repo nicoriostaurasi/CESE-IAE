@@ -749,6 +749,7 @@ def _run_qat_stage_loop(
     best_state: dict[str, torch.Tensor],
     history: list[dict[str, Any]],
     emit: Callable[[str], None],
+    snapshots_out: list[dict[str, Any]] | None = None,
 ) -> tuple[float, int, str, dict[str, torch.Tensor], float]:
     opt = torch.optim.SGD(
         build_param_groups(qat_model, wd=weight_decay, wd_dw_mult=1.0), lr=lr, momentum=0.9, nesterov=True
@@ -803,6 +804,15 @@ def _run_qat_stage_loop(
             cand_acc, cand_branch, cand_src = _select_qat_candidate(
                 qat_model, ema.ema, acc_raw, acc_ema, qat_select_best_mode
             )
+            if snapshots_out is not None:
+                snapshots_out.append(
+                    {
+                        "epoch": ep,
+                        "branch": cand_branch,
+                        "fakeq_val": float(cand_acc),
+                        "state": {k: v.detach().cpu().clone() for k, v in cand_src.state_dict().items()},
+                    }
+                )
             if _should_replace_best_qat(cand_acc, cand_branch, best_acc, best_branch, qat_select_best_mode):
                 best_acc = cand_acc
                 best_epoch = ep
@@ -851,6 +861,8 @@ def run_pot_qat(
     stage1_lr: float = 1e-4,
     recalibrate_callback: Callable[[nn.Module], Path | str] | None = None,
     padding_mode: str = "reflect",
+    top_k_candidates: int = 0,
+    candidate_models_out: list[dict[str, Any]] | None = None,
     log: Callable[[str], None] | None = None,
 ) -> tuple[nn.Module, dict[str, Any]]:
     """Hardened ESP32-S3 PoT-QAT v2/v3 with optional two-stage `esp-ppq` recalibration and overflow penalty."""
@@ -1006,6 +1018,10 @@ def run_pot_qat(
         )
 
     stage2_label = "stage2" if two_stage else "qat"
+    stage_snapshots: list[dict[str, Any]] | None = [] if int(top_k_candidates) > 0 else None
+    stage_kw: dict[str, Any] = {}
+    if stage_snapshots is not None:
+        stage_kw["snapshots_out"] = stage_snapshots
     best_acc, best_epoch, best_branch, best_state, ov_s2 = _run_qat_stage_loop(
         qat_model,
         teacher_fp32,
@@ -1035,18 +1051,72 @@ def run_pot_qat(
         best_state=best_state,
         history=history,
         emit=emit,
+        **stage_kw,
     )
     max_act_overflow = max(max_act_overflow, ov_s2)
 
+    def _assert_unwrapped_clean(mod_plain: nn.Module) -> None:
+        for mod in mod_plain.modules():
+            if isinstance(mod, (PoTQuantAct, PoTQuantPool, PoTQuantResidualBlock, PoTQuantConv2d, PoTQuantLinear)):
+                raise AssertionError(f"unwrap_pot_qat left residual wrapper: {type(mod)}")
+            if len(mod._forward_hooks) != 0:
+                raise AssertionError(f"unwrap_pot_qat left residual forward hook on {type(mod)}")
+
     qat_model.load_state_dict(best_state)
     unwrapped = unwrap_pot_qat(qat_model)
-    for mod in unwrapped.modules():
-        if isinstance(mod, (PoTQuantAct, PoTQuantPool, PoTQuantResidualBlock, PoTQuantConv2d, PoTQuantLinear)):
-            raise AssertionError(f"unwrap_pot_qat left residual wrapper: {type(mod)}")
-        if len(mod._forward_hooks) != 0:
-            raise AssertionError(f"unwrap_pot_qat left residual forward hook on {type(mod)}")
-
+    _assert_unwrapped_clean(unwrapped)
     unwrapped_fp32_val = _eval_acc(copy.deepcopy(unwrapped).to(dev), xva_eval, yva_eval)
+
+    top_k_summary: list[dict[str, Any]] = []
+    if int(top_k_candidates) > 0:
+        snaps = list(stage_snapshots or [])
+        selected_snaps: list[dict[str, Any]] = []
+        seen_keys: set[tuple[int, str]] = set()
+
+        def _add_snap(s: dict[str, Any]) -> None:
+            key = (int(s["epoch"]), str(s["branch"]))
+            if key not in seen_keys and len(selected_snaps) < int(top_k_candidates):
+                seen_keys.add(key)
+                selected_snaps.append(s)
+
+        _add_snap(
+            {
+                "epoch": int(best_epoch),
+                "branch": str(best_branch),
+                "fakeq_val": float(best_acc),
+                "state": best_state,
+            }
+        )
+        early = [s for s in snaps if int(s["epoch"]) in (1, 2)]
+        if early:
+            best_early = max(early, key=lambda s: (float(s["fakeq_val"]), 1 if s["branch"] == "ema" else 0))
+            _add_snap(best_early)
+        for s in sorted(
+            snaps,
+            key=lambda s: (float(s["fakeq_val"]), 1 if s["branch"] == "ema" else 0, -int(s["epoch"])),
+            reverse=True,
+        ):
+            _add_snap(s)
+
+        for s in selected_snaps:
+            if int(s["epoch"]) == int(best_epoch) and str(s["branch"]) == str(best_branch):
+                cand_plain = unwrapped
+                cand_fp32_val = unwrapped_fp32_val
+            else:
+                qat_model.load_state_dict(s["state"])
+                cand_plain = unwrap_pot_qat(qat_model)
+                _assert_unwrapped_clean(cand_plain)
+                cand_fp32_val = _eval_acc(copy.deepcopy(cand_plain).to(dev), xva_eval, yva_eval)
+            meta_row = {
+                "epoch": int(s["epoch"]),
+                "branch": str(s["branch"]),
+                "fakeq_val": float(s["fakeq_val"]),
+                "unwrapped_fp32_val": float(cand_fp32_val),
+            }
+            top_k_summary.append(meta_row)
+            if candidate_models_out is not None:
+                candidate_models_out.append({**meta_row, "model": cand_plain})
+        qat_model.load_state_dict(best_state)
 
     info = {
         "two_stage": two_stage,
@@ -1073,6 +1143,7 @@ def run_pot_qat(
         "self_kd_T": float(self_kd_T),
         "kure_lambda": float(kure_lambda),
         "qat_select_best_mode": qat_select_best_mode,
+        "top_k_summary": top_k_summary,
         "determinism": det_info,
         "history": history,
     }

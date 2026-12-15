@@ -1221,20 +1221,26 @@ def _compute_competition_gate_ok(
     return bool(float(ev["acc_int8"]) >= float(val_gate) and clears_buf and scale_ok)
 
 
+def _check_oro_hardware_ok(ev: dict[str, Any], input_scale: float | None) -> bool:
+    nivs = list(ev.get("niveles") or [])
+    scale_ok = input_scale is not None and abs(float(input_scale) - 0.015625) < 1e-9
+    return bool(
+        "Oro" in nivs
+        and float(ev.get("pesos_kib", 999.0)) <= 64.0
+        and float(ev.get("pico_activaciones_kib", 999.0)) <= 16.0
+        and float(ev.get("macs_m", 999.0)) <= 2.00
+        and scale_ok
+    )
+
+
 def _compute_oro_upgrade_gate_ok(
     ev: dict[str, Any],
     input_scale: float | None,
     val_gate: float = ORO_VAL_UPGRADE_GATE,
 ) -> bool:
-    nivs = list(ev.get("niveles") or [])
-    scale_ok = input_scale is not None and abs(float(input_scale) - 0.015625) < 1e-9
     return bool(
-        "Oro" in nivs
+        _check_oro_hardware_ok(ev, input_scale)
         and float(ev.get("acc_int8", 0.0)) >= float(val_gate)
-        and float(ev.get("pesos_kib", 999.0)) <= 64.0
-        and float(ev.get("pico_activaciones_kib", 999.0)) <= 16.0
-        and float(ev.get("macs_m", 999.0)) <= 2.00
-        and scale_ok
     )
 
 
@@ -1695,6 +1701,512 @@ def run_qat_ablation_suite(
         "test_split_used": False,
     }
     atomic_write_text(ab_dir / "qat_ablation_summary.json", json.dumps(out, indent=2))
+    return out
+
+
+P5_QAT_RECOVERY_ORDER = ("QAT-P5-LR15", "QAT-P5-LR25", "QAT-P5-REANCHOR")
+P5_QAT_RECOVERY_SPECS: dict[str, dict[str, Any]] = {
+    "QAT-P5-LR15": {
+        "lr": 1.5e-5,
+        "epochs": 20,
+        "warmup_epochs": 3,
+        "self_kd_alpha": 0.85,
+        "scale_source": "ptq0",
+    },
+    "QAT-P5-LR25": {
+        "lr": 2.5e-5,
+        "epochs": 20,
+        "warmup_epochs": 3,
+        "self_kd_alpha": 0.85,
+        "scale_source": "ptq0",
+    },
+    "QAT-P5-REANCHOR": {
+        "lr": 3.0e-5,
+        "epochs": 25,
+        "warmup_epochs": 3,
+        "self_kd_alpha": 0.80,
+        "scale_source": "reanchor",
+    },
+}
+
+
+def _select_saved_fp32_checkpoint(
+    run_dir: Path,
+    name: str,
+    summary: dict[str, Any],
+    *,
+    prefer_annealed: bool = False,
+) -> tuple[Path, str, float | None]:
+    stage = str(summary.get("selected_fp32_stage") or "").strip()
+    main_p = run_dir / f"{name}.best_main_ema_fp32.pth"
+    anneal_p = run_dir / f"{name}.best_anneal_ema_fp32.pth"
+    best_p = run_dir / f"{name}.best_ema_fp32.pth"
+    legacy_p = run_dir / "best_fp32.pth"
+
+    chosen: Path | None = None
+    if stage == "main" and main_p.is_file():
+        chosen = main_p
+    elif stage == "anneal" and anneal_p.is_file():
+        chosen = anneal_p
+    elif prefer_annealed and anneal_p.is_file():
+        chosen = anneal_p
+    elif best_p.is_file():
+        chosen = best_p
+    elif main_p.is_file():
+        chosen = main_p
+    elif anneal_p.is_file():
+        chosen = anneal_p
+    elif legacy_p.is_file():
+        chosen = legacy_p
+    if chosen is None:
+        raise FileNotFoundError(f"No cached FP32 checkpoint found in {run_dir} for {name}")
+
+    ck = torch.load(chosen, map_location="cpu", weights_only=True)
+    fp32_val = ck.get("best_ema_acc", summary.get("fp32_best_ema_val"))
+    return chosen, stage or ("anneal" if chosen == anneal_p else "main"), (
+        float(fp32_val) if fp32_val is not None else None
+    )
+
+
+def _is_valid_esp_ppq_json(path: Path | None) -> bool:
+    if path is None or not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return bool(isinstance(data, dict) and data.get("configs") and data.get("values"))
+
+
+def _resolve_reanchor_scale_json(
+    cle_m: torch.nn.Module,
+    run_cfg: RunConfig,
+    xtr: torch.Tensor,
+    ytr: torch.Tensor,
+    xva_eval: torch.Tensor,
+    yva_eval: torch.Tensor,
+    xcal: torch.Tensor,
+    *,
+    ptq0_json: Path,
+    existing_qat_json: Path | None,
+    probe_dir: Path,
+    log: Callable[[str], None] | None = None,
+) -> tuple[Path, str]:
+    """Loads shifted esp-ppq scales dynamically from existing qat.json or a 3-epoch probe export."""
+    if _is_valid_esp_ppq_json(existing_qat_json):
+        return Path(existing_qat_json), "existing_qat_json"
+
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    probe_m, _ = run_pot_qat(
+        cle_m,
+        xtr,
+        ytr,
+        xva_eval,
+        yva_eval,
+        x_calib=xcal,
+        epochs=3,
+        bs=run_cfg.bs,
+        lr=5e-5,
+        warmup_epochs=1,
+        seed=run_cfg.seed,
+        device=run_cfg.device,
+        quantize_aux_ops=run_cfg.qat_quantize_aux_ops,
+        freeze_act_scales=True,
+        calib_mode="esp_ppq",
+        esp_ppq_json_path=ptq0_json if ptq0_json.is_file() else None,
+        self_kd_alpha=0.80,
+        self_kd_T=run_cfg.qat_self_kd_T,
+        kure_lambda=0.0,
+        act_overflow_lambda=0.0,
+        qat_select_best_mode="max_raw_ema",
+        padding_mode=run_cfg.padding_mode,
+        log=log,
+    )
+    with quiet_esp_ppq_io():
+        probe_json = recalibrate_with_esp_ppq(
+            probe_m,
+            xcal,
+            probe_dir,
+            tag=f"{run_cfg.run_name}_reanchor_probe",
+        )
+    return Path(probe_json), "probe_3ep"
+
+
+def _promote_oro_recovery_winner(
+    run_cfg: RunConfig,
+    run_dir: Path,
+    best_row: dict[str, Any],
+) -> tuple[bool, str]:
+    """Promotes recovery winner only if it strictly beats PTQ-0/existing winner and meets Oro caps."""
+    name = run_cfg.run_name
+    if not best_row.get("oro_hardware_ok"):
+        return (
+            False,
+            f"blocked: {best_row['variant']} violates Oro hardware caps "
+            f"(espdl={best_row.get('espdl_kib')} KiB, ram={best_row.get('peak_sram_kib')} KiB, "
+            f"macs={best_row.get('macs_m')} M, input_scale={best_row.get('input_scale')})",
+        )
+
+    summary_path = run_dir / f"{name}_summary.json"
+    prev_summary: dict[str, Any] = {}
+    if summary_path.is_file():
+        try:
+            prev_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            prev_summary = {}
+
+    prev_val = float(prev_summary.get("val_int8", -1.0)) if prev_summary.get("val_int8") is not None else -1.0
+    prev_ptq0 = float(prev_summary.get("ptq0_val_int8", -1.0)) if prev_summary.get("ptq0_val_int8") is not None else -1.0
+    ptq0_eval_p = run_dir / f"{name}_ptq0.eval.json"
+    if prev_ptq0 < 0.0 and ptq0_eval_p.is_file():
+        try:
+            prev_ptq0 = float(json.loads(ptq0_eval_p.read_text(encoding="utf-8")).get("acc_int8", -1.0))
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            pass
+    floor_val = max(prev_val, prev_ptq0)
+    cand_val = float(best_row["cpu_int8_val"])
+    if cand_val <= floor_val:
+        return (
+            False,
+            f"kept existing floor ({floor_val:.2%}) >= {best_row['variant']} ({cand_val:.2%})",
+        )
+
+    v_onnx = Path(best_row["onnx_path"])
+    v_espdl = Path(best_row["espdl_path"])
+    v_eval = Path(best_row["eval_json_path"])
+    ev = json.loads(v_eval.read_text(encoding="utf-8"))
+    final_onnx = run_dir / f"{name}.onnx"
+    _atomic_copy_file(v_onnx, final_onnx)
+    if v_espdl.is_file():
+        _atomic_copy_file(v_espdl, run_dir / f"{name}.espdl")
+    for ext in (".json", ".info"):
+        side = v_espdl.with_suffix(ext)
+        if side.is_file():
+            _atomic_copy_file(side, run_dir / f"{name}{ext}")
+    winner_tag = f"recovery:{best_row['variant']}"
+    _write_promoted_eval_json(
+        run_dir / f"{name}.eval.json",
+        ev,
+        final_onnx_name=final_onnx.name,
+        winner=winner_tag,
+    )
+
+    fp32_base = prev_summary.get("fp32_best_ema_val")
+    updated = dict(prev_summary)
+    updated.update(
+        {
+            "pipeline_version": PIPELINE_VERSION,
+            "git_sha": current_git_sha(REPO_ROOT),
+            "run_name": name,
+            "exp_spec": run_cfg.exp_spec,
+            "winner": winner_tag,
+            "final_onnx": str(final_onnx),
+            "qat_val_int8": ev["acc_int8"],
+            "qat_epoch0_fakeq_val": best_row.get("epoch0_fakeq_val"),
+            "qat_ep0_parity_delta_pp": best_row.get("ep0_parity_delta_pp"),
+            "qat_best_branch": best_row.get("best_branch"),
+            "qat_best_epoch": best_row.get("best_epoch"),
+            "qat_lr": best_row.get("qat_lr"),
+            "qat_self_kd_alpha": best_row.get("self_kd_alpha"),
+            "qat_unwrapped_fp32_val": best_row.get("unwrapped_fp32_val"),
+            "qat_scale_shifts_count": best_row.get("qat_scale_shifts_count"),
+            "qat_act_scale_shifts": best_row.get("qat_act_scale_shifts", []),
+            "qat_weight_scale_shifts": best_row.get("qat_weight_scale_shifts", []),
+            "qat_bias_scale_shifts": best_row.get("qat_bias_scale_shifts", []),
+            "val_int8": ev["acc_int8"],
+            "val_fp32": ev.get("acc_float"),
+            "quant_drop_pp": ev.get("drop_fp32_int8_pp"),
+            **(
+                {
+                    "end_to_end_quant_drop_pp": round((float(fp32_base) - float(ev["acc_int8"])) * 100.0, 3)
+                }
+                if fp32_base is not None
+                else (
+                    {"end_to_end_quant_drop_pp": best_row.get("end_to_end_quant_drop_pp")}
+                    if best_row.get("end_to_end_quant_drop_pp") is not None
+                    else {}
+                )
+            ),
+            "espdl_kib": ev.get("pesos_kib"),
+            "peak_sram_kib": ev.get("pico_activaciones_kib"),
+            "macs": ev.get("macs"),
+            "macs_m": ev.get("macs_m"),
+            "score": ev.get("score"),
+            "tiers": list(ev.get("niveles") or []),
+            "competes": bool(ev.get("compite", False)),
+            "input_scale": best_row.get("input_scale"),
+            "oro_val_gate": run_cfg.oro_val_gate,
+            "oro_upgrade_gate_ok": bool(best_row.get("oro_upgrade_gate_ok")),
+            "test_split_used": False,
+        }
+    )
+    atomic_write_text(summary_path, json.dumps(updated, indent=2))
+    return True, f"promoted {winner_tag} (val_int8={cand_val:.2%} > floor={floor_val:.2%})"
+
+
+def run_p5_qat_recovery(
+    run_cfg: RunConfig,
+    *,
+    variants: list[str] | None = None,
+    top_k: int = 3,
+    promote_if_better: bool = True,
+    force: bool = False,
+    log: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Post-only QAT recovery reusing cached FP32 weights (zero FP32 retraining, Rule 1 compliant)."""
+    emit = log or (lambda msg: print(msg, flush=True))
+    run_dir = Path(run_cfg.run_dir)
+    name = run_cfg.run_name
+    rec_dir = run_dir / "qat_recovery"
+    rec_dir.mkdir(parents=True, exist_ok=True)
+
+    summary_path = run_dir / f"{name}_summary.json"
+    summary: dict[str, Any] = {}
+    if summary_path.is_file():
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            summary = {}
+
+    ckpt_p, selected_stage, fp32_best_val = _select_saved_fp32_checkpoint(
+        run_dir, name, summary, prefer_annealed=run_cfg.prefer_annealed_checkpoint
+    )
+    source_fp32_sha = summary.get("source_fp32_sha256") or file_sha256(ckpt_p)
+    cle_m, fuse_diff, cle_pairs, cle_diff = _fuse_and_cle(ckpt_p, run_cfg.run_cle)
+    if fp32_best_val is None:
+        fp32_best_val = 0.0
+
+    ptq0_onnx = run_dir / f"{name}_ptq0.onnx"
+    ptq0_eval_json = run_dir / f"{name}_ptq0.eval.json"
+    ptq0_espdl = run_dir / f"{name}_ptq0.espdl"
+    ptq0_scale_json = ptq0_espdl.with_suffix(".json")
+    if ptq0_onnx.is_file() and ptq0_eval_json.is_file() and _is_valid_esp_ppq_json(ptq0_scale_json):
+        ev_ptq0 = json.loads(ptq0_eval_json.read_text(encoding="utf-8"))
+    else:
+        export_onnx_safe(cle_m, ptq0_onnx)
+        _assert_clean_graph(ptq0_onnx)
+        ev_ptq0 = run_eval_val_subprocess(
+            ptq0_onnx, ptq0_eval_json, espdl_path=ptq0_espdl, device="cpu", n_val=run_cfg.eval_n_val
+        )
+    ptq0_int8 = float(ev_ptq0["acc_int8"])
+    if fp32_best_val <= 0.0 and ev_ptq0.get("acc_float") is not None:
+        fp32_best_val = float(ev_ptq0["acc_float"])
+
+    requested = list(variants) if variants is not None else list(P5_QAT_RECOVERY_ORDER)
+    unknown = [v for v in requested if v not in P5_QAT_RECOVERY_SPECS]
+    if unknown:
+        raise ValueError(f"Unknown recovery variants: {unknown}. Valid: {list(P5_QAT_RECOVERY_ORDER)}")
+
+    dev = run_cfg.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    splits = load_gpu_splits(dev)
+    xtr, ytr = splits["xtr"], splits["ytr"]
+    if run_cfg.max_train is not None:
+        xtr, ytr = xtr[: run_cfg.max_train], ytr[: run_cfg.max_train]
+    xcal = splits["xcal"]
+    xva_eval, yva_eval = splits["xva_eval"], splits["yva_eval"]
+
+    existing_qat_json = run_dir / f"{name}_qat.json"
+    variant_rows: list[dict[str, Any]] = []
+    all_candidates: list[dict[str, Any]] = []
+    emit(
+        f"[{name}] Post-only QAT recovery: ckpt={ckpt_p.name} (stage={selected_stage}, "
+        f"fp32={fp32_best_val:.2%}, ptq0={ptq0_int8:.2%}, sha={str(source_fp32_sha)[:10]})"
+    )
+
+    for tag in requested:
+        spec = P5_QAT_RECOVERY_SPECS[tag]
+        best_cache_p = rec_dir / f"{tag}.best.json"
+        if (not force) and best_cache_p.is_file():
+            cached = json.loads(best_cache_p.read_text(encoding="utf-8"))
+            if (
+                cached.get("source_fp32_sha256") == source_fp32_sha
+                and Path(cached.get("onnx_path", "")).is_file()
+                and Path(cached.get("eval_json_path", "")).is_file()
+            ):
+                variant_rows.append(cached)
+                all_candidates.extend(cached.get("candidates", []))
+                emit(
+                    f"[{name}:{tag}] Reusing cached recovery best: "
+                    f"cpu_int8={cached['cpu_int8_val']:.2%} (gap={cached['transfer_gap_pp']:+.3f} pp)"
+                )
+                continue
+
+        configure_deterministic_mode(run_cfg.seed, warn_only=True)
+        if spec["scale_source"] == "reanchor":
+            anchor_json, anchor_source = _resolve_reanchor_scale_json(
+                cle_m,
+                run_cfg,
+                xtr,
+                ytr,
+                xva_eval,
+                yva_eval,
+                xcal,
+                ptq0_json=ptq0_scale_json,
+                existing_qat_json=existing_qat_json,
+                probe_dir=rec_dir / "reanchor_probe",
+                log=emit,
+            )
+        else:
+            anchor_json, anchor_source = ptq0_scale_json, "ptq0_json"
+
+        cands_out: list[dict[str, Any]] = []
+        with quiet_esp_ppq_io():
+            _, qat_info = run_pot_qat(
+                cle_m,
+                xtr,
+                ytr,
+                xva_eval,
+                yva_eval,
+                x_calib=xcal,
+                epochs=int(spec["epochs"]),
+                bs=run_cfg.bs,
+                lr=float(spec["lr"]),
+                warmup_epochs=int(spec["warmup_epochs"]),
+                seed=run_cfg.seed,
+                device=dev,
+                quantize_aux_ops=run_cfg.qat_quantize_aux_ops,
+                freeze_act_scales=True,
+                calib_mode="esp_ppq",
+                esp_ppq_json_path=anchor_json if anchor_json.is_file() else None,
+                ptq0_int8_acc=ptq0_int8 if anchor_source == "ptq0_json" else None,
+                self_kd_alpha=float(spec["self_kd_alpha"]),
+                self_kd_T=run_cfg.qat_self_kd_T,
+                kure_lambda=0.0,
+                act_overflow_lambda=0.0,
+                qat_select_best_mode="max_raw_ema",
+                top_k_candidates=max(1, int(top_k)),
+                candidate_models_out=cands_out,
+                padding_mode=run_cfg.padding_mode,
+                log=emit,
+            )
+
+        cand_rows: list[dict[str, Any]] = []
+        for cand in cands_out:
+            ep = int(cand["epoch"])
+            branch = str(cand["branch"])
+            ctag = f"{tag}_ep{ep}_{branch}"
+            c_onnx = rec_dir / f"{name}_{ctag}.onnx"
+            c_eval = rec_dir / f"{name}_{ctag}.eval.json"
+            c_espdl = rec_dir / f"{name}_{ctag}.espdl"
+            export_onnx_safe(cand["model"], c_onnx)
+            _assert_clean_graph(c_onnx)
+            ev = run_eval_val_subprocess(
+                c_onnx, c_eval, espdl_path=c_espdl, device="cpu", n_val=run_cfg.eval_n_val
+            )
+            c_scale_json = c_espdl.with_suffix(".json")
+            in_scale = read_espdl_input_scale(c_scale_json)
+            diff_anchor = (
+                diff_esp_ppq_scale_tables(anchor_json, c_scale_json)
+                if anchor_json.is_file() and c_scale_json.is_file()
+                else {"total_shifts": 0, "weight_shifts": [], "act_shifts": [], "bias_shifts": []}
+            )
+            diff_ptq0 = (
+                diff_esp_ppq_scale_tables(ptq0_scale_json, c_scale_json)
+                if ptq0_scale_json.is_file() and c_scale_json.is_file()
+                else diff_anchor
+            )
+            fakeq_val = float(cand["fakeq_val"])
+            cpu_int8 = float(ev["acc_int8"])
+            gap_pp = round((cpu_int8 - fakeq_val) * 100.0, 3)
+            e2e_drop_pp = round((fp32_best_val - cpu_int8) * 100.0, 3)
+            oro_hw_ok = _check_oro_hardware_ok(ev, in_scale)
+            oro_gate_ok = _compute_oro_upgrade_gate_ok(ev, in_scale, run_cfg.oro_val_gate)
+            row = {
+                "variant": tag,
+                "candidate_tag": ctag,
+                "source_fp32_sha256": source_fp32_sha,
+                "anchor_source": anchor_source,
+                "anchor_json": str(anchor_json),
+                "qat_lr": float(spec["lr"]),
+                "qat_epochs": int(spec["epochs"]),
+                "self_kd_alpha": float(spec["self_kd_alpha"]),
+                "best_epoch": ep,
+                "best_branch": branch,
+                "epoch0_fakeq_val": qat_info.get("epoch0_val_acc"),
+                "ep0_parity_delta_pp": qat_info.get("ep0_parity_delta_pp"),
+                "fakeq_val": round(fakeq_val, 5),
+                "fakeq_val_pct": round(100.0 * fakeq_val, 2),
+                "unwrapped_fp32_val": round(float(cand["unwrapped_fp32_val"]), 5),
+                "cpu_fp32_val": round(float(ev.get("acc_float", 0.0)), 5),
+                "cpu_int8_val": round(cpu_int8, 5),
+                "cpu_int8_val_pct": round(100.0 * cpu_int8, 2),
+                "transfer_gap_pp": gap_pp,
+                "end_to_end_quant_drop_pp": e2e_drop_pp,
+                "qat_scale_shifts_count": int(diff_anchor["total_shifts"]),
+                "qat_weight_scale_shifts": diff_anchor["weight_shifts"],
+                "qat_act_scale_shifts": diff_anchor["act_shifts"],
+                "qat_bias_scale_shifts": diff_anchor["bias_shifts"],
+                "ptq0_scale_shifts_count": int(diff_ptq0["total_shifts"]),
+                "espdl_kib": ev.get("pesos_kib"),
+                "peak_sram_kib": ev.get("pico_activaciones_kib"),
+                "macs_m": ev.get("macs_m"),
+                "score": ev.get("score"),
+                "input_scale": in_scale,
+                "niveles": list(ev.get("niveles") or []),
+                "oro_hardware_ok": oro_hw_ok,
+                "oro_upgrade_gate_ok": oro_gate_ok,
+                "onnx_path": str(c_onnx),
+                "espdl_path": str(c_espdl),
+                "eval_json_path": str(c_eval),
+            }
+            cand_rows.append(row)
+            all_candidates.append(row)
+            emit(
+                f"[{name}:{ctag}] FakeQ={fakeq_val:.2%} | CPU int8={cpu_int8:.2%} "
+                f"| gap={gap_pp:+.3f} pp | anchor_shifts={diff_anchor['total_shifts']} "
+                f"| e2e_drop={e2e_drop_pp:+.3f} pp | espdl={ev.get('pesos_kib')} KiB | oro_hw={oro_hw_ok}"
+            )
+
+        best_cand = max(
+            cand_rows,
+            key=lambda r: (
+                int(bool(r["oro_hardware_ok"])),
+                float(r["cpu_int8_val"]),
+                -int(r["qat_scale_shifts_count"]),
+                float(r["unwrapped_fp32_val"]),
+            ),
+        )
+        best_cand_out = {**best_cand, "candidates": cand_rows}
+        atomic_write_text(best_cache_p, json.dumps(best_cand_out, indent=2))
+        variant_rows.append(best_cand_out)
+
+    best_overall = max(
+        variant_rows,
+        key=lambda r: (
+            int(bool(r["oro_hardware_ok"])),
+            float(r["cpu_int8_val"]),
+            -int(r["qat_scale_shifts_count"]),
+            float(r["unwrapped_fp32_val"]),
+        ),
+    )
+
+    promoted = False
+    promotion_reason = "promote_if_better=False"
+    if promote_if_better:
+        promoted, promotion_reason = _promote_oro_recovery_winner(run_cfg, run_dir, best_overall)
+    emit(f"[{name}] Recovery summary: {promotion_reason}")
+
+    out = {
+        "pipeline_version": PIPELINE_VERSION,
+        "git_sha": current_git_sha(REPO_ROOT),
+        "run_name": name,
+        "fp32_ckpt": str(ckpt_p),
+        "source_fp32_sha256": source_fp32_sha,
+        "selected_fp32_stage": selected_stage,
+        "fp32_best_val": fp32_best_val,
+        "ptq0_val_int8": ptq0_int8,
+        "fuse_diff": fuse_diff,
+        "cle_pairs": cle_pairs,
+        "cle_diff": cle_diff,
+        "variants": variant_rows,
+        "all_candidates": all_candidates,
+        "best_variant": best_overall,
+        "promoted": promoted,
+        "promoted_variant": best_overall["variant"] if promoted else None,
+        "promotion_reason": promotion_reason,
+        "test_split_used": False,
+    }
+    atomic_write_text(rec_dir / "qat_recovery_summary.json", json.dumps(out, indent=2))
     return out
 
 

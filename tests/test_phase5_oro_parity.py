@@ -214,7 +214,7 @@ def test_phase5_colab_notebook_structure_and_defaults():
     nb = nbformat.read(nb_path, as_version=4)
     nbformat.validate(nb)
 
-    sec3 = sec5 = sec11 = ""
+    sec3 = sec5 = sec8b = sec11 = ""
     for idx, cell in enumerate(nb.cells):
         if cell.cell_type == "code":
             assert not cell.outputs, f"Phase 5 template cell {idx} should have empty outputs"
@@ -224,6 +224,8 @@ def test_phase5_colab_notebook_structure_and_defaults():
             sec3 = cell.source
         elif cell.get("id") == "sec-5-config-code":
             sec5 = cell.source
+        elif cell.get("id") == "sec-8b-recovery-code":
+            sec8b = cell.source
         elif cell.get("id") == "sec-11-diag-ablation-code":
             sec11 = cell.source
 
@@ -234,6 +236,8 @@ def test_phase5_colab_notebook_structure_and_defaults():
         "EPOCAS = 350",
         "ANNEAL_EPOCHS = 10",
         "PREFER_ANNEALED_CHECKPOINT = False",
+        "FORCE_RETRAIN_FP32 = False",
+        "FORCE_RERUN_POST = False",
         "CUTMIX_PROB = 0.0",
         "TRIVIAL_AUG_PROB = 0.25",
         "CUTOUT_SIZE = 6",
@@ -252,4 +256,223 @@ def test_phase5_colab_notebook_structure_and_defaults():
         "QAT_ACT_OVERFLOW_LAMBDA = 0.0",
     ):
         assert expected in sec5, f"Missing {expected!r} in Section 5"
+    assert "RUN_P5_QAT_RECOVERY = True" in sec8b
+    assert "run_p5_qat_recovery(" in sec8b
     assert "RUN_QAT_ABLATIONS = False" in sec11
+
+
+def test_reanchor_dynamic_scale_attractor_exp06b(tmp_path):
+    # Ensure zero hardcoded EXP-06b tensor names in production phase4 modules
+    for mod_name in ("colab_runner.py", "quant_hardening.py"):
+        src = (REPO_ROOT / "phase4" / mod_name).read_text(encoding="utf-8")
+        assert "features.5/dw" not in src
+        assert "GlobalAveragePool_output_0" not in src
+
+    rc = colab_runner.RunConfig.for_spec(
+        "EXP-06b",
+        run_name="exp06b_reanchor",
+        run_dir=tmp_path,
+        epochs=2,
+        anneal_epochs=1,
+        bs=16,
+        allow_short=True,
+        device="cpu",
+    )
+    cfg = colab_runner.resolve_cfg(rc)
+    torch.manual_seed(42)
+    cle, _, _ = quant_hardening.apply_cle_auto(
+        fuse_model(build_model_from_cfg(cfg).eval(), verify=False)[0], tol=1e-4
+    )
+
+    g = torch.Generator().manual_seed(11)
+    xtr = torch.randn(32, 3, 32, 32, generator=g)
+    ytr = torch.randint(0, 100, (32,), generator=g)
+    xcal = torch.randn(32, 3, 32, 32, generator=g)
+    xva = torch.randn(16, 3, 32, 32, generator=g)
+    yva = torch.randint(0, 100, (16,), generator=g)
+
+    # 1) Existing valid qat.json path is reused directly
+    ptq_onnx = tmp_path / "ptq.onnx"
+    export_onnx_safe(cle, ptq_onnx)
+    onnx.save(evaluar.simplificar(onnx.load(str(ptq_onnx))), str(ptq_onnx))
+    ptq_espdl = tmp_path / "ptq.espdl"
+    with quant_hardening.quiet_esp_ppq_io():
+        evaluar.cuantizar(ptq_onnx, ptq_espdl, [xcal[:16], xcal[16:]], "cpu")
+    ptq_json = ptq_espdl.with_suffix(".json")
+
+    existing_qat_json = tmp_path / "existing_qat.json"
+    existing_qat_json.write_text(ptq_json.read_text(encoding="utf-8"), encoding="utf-8")
+    p_reused, src_reused = colab_runner._resolve_reanchor_scale_json(
+        cle, rc, xtr, ytr, xva, yva, xcal,
+        ptq0_json=ptq_json, existing_qat_json=existing_qat_json, probe_dir=tmp_path / "probe1",
+    )
+    assert src_reused == "existing_qat_json"
+    assert p_reused == existing_qat_json
+
+    # 2) Missing existing qat.json triggers 3-epoch probe export on val[:512] and matches 14/14 ops
+    p_probe, src_probe = colab_runner._resolve_reanchor_scale_json(
+        cle, rc, xtr, ytr, xva, yva, xcal,
+        ptq0_json=ptq_json, existing_qat_json=tmp_path / "absent.json", probe_dir=tmp_path / "probe2",
+    )
+    assert src_probe == "probe_3ep"
+    assert p_probe.is_file()
+
+    qat = quant_hardening.wrap_pot_qat(cle, quantize_aux_ops=True)
+    matched = quant_hardening.calibrate_pot_qat_esp_ppq(qat, xcal, esp_ppq_json_path=p_probe)
+    assert matched == len(quant_hardening.iter_pot_observers(qat)) == 14
+
+
+def test_top_k_candidate_tracking_includes_early_and_best():
+    torch.manual_seed(0)
+    model = torch.nn.Sequential(
+        torch.nn.Conv2d(3, 8, 3, padding=1),
+        torch.nn.ReLU(),
+        torch.nn.AdaptiveAvgPool2d(1),
+        torch.nn.Flatten(),
+        torch.nn.Linear(8, 10),
+    ).eval()
+    g = torch.Generator().manual_seed(3)
+    xtr = torch.randn(16, 3, 8, 8, generator=g)
+    ytr = torch.randint(0, 10, (16,), generator=g)
+    xva = torch.randn(16, 3, 8, 8, generator=g)
+    yva = torch.randint(0, 10, (16,), generator=g)
+
+    cands: list[dict] = []
+    unwrapped, info = quant_hardening.run_pot_qat(
+        model,
+        xtr,
+        ytr,
+        xva,
+        yva,
+        x_calib=xtr,
+        epochs=4,
+        bs=8,
+        lr=1e-4,
+        warmup_epochs=1,
+        seed=42,
+        device="cpu",
+        quantize_aux_ops=True,
+        freeze_act_scales=True,
+        calib_mode="kl",
+        top_k_candidates=3,
+        candidate_models_out=cands,
+    )
+    assert isinstance(unwrapped, torch.nn.Module)
+    assert 1 <= len(cands) <= 3
+    assert len(info["top_k_summary"]) == len(cands)
+    json.dumps(info)
+    epochs_captured = [c["epoch"] for c in cands]
+    assert info["best_epoch"] in epochs_captured
+    assert any(ep in (1, 2) for ep in epochs_captured)
+    for c in cands:
+        assert not any(
+            isinstance(m, (quant_hardening.PoTQuantConv2d, quant_hardening.PoTQuantLinear, quant_hardening.PoTQuantPool))
+            for m in c["model"].modules()
+        )
+
+
+def test_oro_recovery_promotion_guard(tmp_path):
+    rc = colab_runner.RunConfig.for_spec(
+        "EXP-06b", run_name="exp06b_p5_long350", run_dir=tmp_path, epochs=350
+    )
+    summary_p = tmp_path / "exp06b_p5_long350_summary.json"
+    summary_p.write_text(
+        json.dumps(
+            {
+                "run_name": rc.run_name,
+                "exp_spec": "EXP-06b",
+                "winner": "ptq0",
+                "fp32_best_ema_val": 0.6277,
+                "fp32_fingerprint": "fp32abc",
+                "source_fp32_sha256": "srcabc",
+                "ptq0_val_int8": 0.6043,
+                "val_int8": 0.6043,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    v_onnx = tmp_path / "cand.onnx"
+    v_espdl = tmp_path / "cand.espdl"
+    v_json = tmp_path / "cand.json"
+    v_info = tmp_path / "cand.info"
+    v_eval = tmp_path / "cand.eval.json"
+    v_onnx.write_bytes(b"onnx-data")
+    v_espdl.write_bytes(b"espdl-data")
+    v_json.write_text("{}", encoding="utf-8")
+    v_info.write_text("info", encoding="utf-8")
+
+    def _row(**ov):
+        base = {
+            "variant": "QAT-P5-LR15",
+            "candidate_tag": "QAT-P5-LR15_ep5_ema",
+            "best_epoch": 5,
+            "best_branch": "ema",
+            "epoch0_fakeq_val": 0.6045,
+            "ep0_parity_delta_pp": 0.045,
+            "qat_lr": 1.5e-5,
+            "self_kd_alpha": 0.85,
+            "unwrapped_fp32_val": 0.618,
+            "cpu_int8_val": 0.6120,
+            "end_to_end_quant_drop_pp": 1.57,
+            "qat_scale_shifts_count": 0,
+            "qat_act_scale_shifts": [],
+            "qat_weight_scale_shifts": [],
+            "qat_bias_scale_shifts": [],
+            "espdl_kib": 62.06,
+            "peak_sram_kib": 15.0,
+            "macs_m": 1.928,
+            "input_scale": 0.015625,
+            "oro_hardware_ok": True,
+            "oro_upgrade_gate_ok": True,
+            "onnx_path": str(v_onnx),
+            "espdl_path": str(v_espdl),
+            "eval_json_path": str(v_eval),
+        }
+        base.update(ov)
+        return base
+
+    def _write_ev(acc=0.6120, kib=62.06, ram=15.0, macs=1.928, nivs=None):
+        ev = {
+            "modelo": "cand.onnx",
+            "acc_int8": acc,
+            "acc_float": 0.618,
+            "drop_fp32_int8_pp": 0.6,
+            "pesos_kib": kib,
+            "pico_activaciones_kib": ram,
+            "macs": int(macs * 1e6),
+            "macs_m": macs,
+            "score": 0.0402,
+            "niveles": ["Oro"] if nivs is None else nivs,
+            "compite": False,
+        }
+        v_eval.write_text(json.dumps(ev), encoding="utf-8")
+        return ev
+
+    # 1) Reject when <= ptq0 floor (60.43%)
+    _write_ev(acc=0.6043)
+    ok_tie, _ = colab_runner._promote_oro_recovery_winner(rc, tmp_path, _row(cpu_int8_val=0.6043))
+    assert ok_tie is False
+
+    # 2) Reject when Oro hardware caps violated (.espdl > 64.0 or oro_hardware_ok=False)
+    ev_big = _write_ev(acc=0.6200, kib=64.5)
+    hw_ok = colab_runner._check_oro_hardware_ok(ev_big, 0.015625)
+    assert hw_ok is False
+    ok_hw, _ = colab_runner._promote_oro_recovery_winner(
+        rc, tmp_path, _row(cpu_int8_val=0.6200, espdl_kib=64.5, oro_hardware_ok=hw_ok)
+    )
+    assert ok_hw is False
+
+    # 3) Promote when strictly > ptq0 floor and Oro hardware compliant
+    _write_ev(acc=0.6150, kib=62.06, ram=15.0, macs=1.928, nivs=["Bronce", "Plata", "Oro"])
+    ok_win, reason = colab_runner._promote_oro_recovery_winner(rc, tmp_path, _row(cpu_int8_val=0.6150))
+    assert ok_win is True
+    assert "promoted recovery:QAT-P5-LR15" in reason
+    promoted_summary = json.loads(summary_p.read_text(encoding="utf-8"))
+    assert promoted_summary["winner"] == "recovery:QAT-P5-LR15"
+    assert promoted_summary["val_int8"] == pytest.approx(0.6150)
+    assert promoted_summary["fp32_fingerprint"] == "fp32abc"
+    assert promoted_summary["source_fp32_sha256"] == "srcabc"
+    promoted_eval = json.loads((tmp_path / "exp06b_p5_long350.eval.json").read_text(encoding="utf-8"))
+    assert promoted_eval["modelo"] == "exp06b_p5_long350.onnx"
+    assert promoted_eval["acc_int8"] == pytest.approx(0.6150)
