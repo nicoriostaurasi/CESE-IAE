@@ -1,0 +1,70 @@
+{
+  "deliverables_dir": "/Users/alejandrolloveras/Documents/ESTUDIO/UBA/Materias/AI Embebida/TP/CESE-IAE/entregables_finales",
+  "deliverables": [
+    {
+      "slot": "bronce",
+      "modelo": "bronce.onnx",
+      "parametros": 67308,
+      "macs": 3868224,
+      "macs_m": 3.868,
+      "pico_activaciones_bytes": 20480,
+      "pico_ram_kib": 20.0,
+      "pesos_bytes": 94528,
+      "pesos_kib": 92.31,
+      "acc_int8": 0.6357,
+      "acc_float": 0.6352,
+      "niveles": [
+        "Bronce",
+        "Plata"
+      ],
+      "nivel": "Plata",
+      "compite": true,
+      "score": 0.06401769568732775,
+      "onnx_sha256": "268c8a32187f8ecdf2c3818f58dea7a4529f646df2dc9db1714cfac4a4b27dd7",
+      "espdl_sha256": "1ef97f60cc4ff49f0be9ea5285a99667d5b327eec3ebe853f5350f2e5b9c397f"
+    },
+    {
+      "slot": "plata",
+      "modelo": "plata.onnx",
+      "parametros": 59548,
+      "macs": 2841728,
+      "macs_m": 2.842,
+      "pico_activaciones_bytes": 20480,
+      "pico_ram_kib": 20.0,
+      "pesos_bytes": 81936,
+      "pesos_kib": 80.02,
+      "acc_int8": 0.6385,
+      "acc_float": 0.6071,
+      "niveles": [
+        "Bronce",
+        "Plata"
+      ],
+      "nivel": "Plata",
+      "compite": true,
+      "score": 0.053457351500307296,
+      "onnx_sha256": "aeac4867d225b5599d7f4e652efaeac728fff7d73d9c0e6e0e55caecaad16d0d",
+      "espdl_sha256": "3357362f345e8ebc301c390bf2500011c9801715aa0bcc53c1b09dd847f0bc79"
+    },
+    {
+      "slot": "oro",
+      "modelo": "oro.onnx",
+      "parametros": 46584,
+      "macs": 1927520,
+      "macs_m": 1.928,
+      "pico_activaciones_bytes": 15360,
+      "pico_ram_kib": 15.0,
+      "pesos_bytes": 63552,
+      "pesos_kib": 62.06,
+      "acc_int8": 0.607,
+      "acc_float": 0.5863,
+      "niveles": [
+        "Oro"
+      ],
+      "nivel": "Oro",
+      "compite": false,
+      "score": 0.04036330798273342,
+      "onnx_sha256": "8a3ddc65cfb7ffda66e01a6bd6c2abf6ecceae2ae314e7fa6e185420a06d9a22",
+      "espdl_sha256": "d1c81acc5aceaec12fb02935c6f949597a59dc038f2c864e7946ead09195bda1"
+    }
+  ]
+}

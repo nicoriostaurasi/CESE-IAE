@@ -16,8 +16,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3903095950,
-                "dominator": 3903095950
+                "hash": 3690927374,
+                "dominator": 3690927374
             },
             "features.0.0.weight": {
                 "bit_width": 8,
@@ -34,8 +34,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 2266548505,
-                "dominator": 2266548505
+                "hash": 1827346329,
+                "dominator": 1827346329
             },
             "features.0.0.bias": {
                 "bit_width": 20,
@@ -52,8 +52,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 1536288632,
-                "dominator": 1536288632
+                "hash": 1920269304,
+                "dominator": 1920269304
             },
             "/features/features.0/features.0.1/Relu_output_0": {
                 "bit_width": 8,
@@ -70,8 +70,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 1813746093,
-                "dominator": 1813746093
+                "hash": 2377017389,
+                "dominator": 2377017389
             }
         },
         "/features/features.1/MaxPool": {
@@ -90,8 +90,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3280788924,
-                "dominator": 1813746093
+                "hash": 3813562940,
+                "dominator": 2377017389
             },
             "/features/features.1/MaxPool_output_0": {
                 "bit_width": 8,
@@ -108,8 +108,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3113874831,
-                "dominator": 1813746093
+                "hash": 887586831,
+                "dominator": 2377017389
             }
         },
         "/features/features.2/features.2.0/Conv": {
@@ -128,8 +128,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 2571090454,
-                "dominator": 1813746093
+                "hash": 1604393622,
+                "dominator": 2377017389
             },
             "features.2.0.weight": {
                 "bit_width": 8,
@@ -146,8 +146,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 1343703169,
-                "dominator": 1343703169
+                "hash": 4229244673,
+                "dominator": 4229244673
             },
             "features.2.0.bias": {
                 "bit_width": 20,
@@ -164,8 +164,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 413534528,
-                "dominator": 413534528
+                "hash": 524709312,
+                "dominator": 524709312
             },
             "/features/features.2/features.2.1/Relu_output_0": {
                 "bit_width": 8,
@@ -182,8 +182,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 1024090517,
-                "dominator": 1024090517
+                "hash": 526764053,
+                "dominator": 526764053
             }
         },
         "/features/features.3/dw/dw.0/Conv": {
@@ -202,8 +202,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 800198148,
-                "dominator": 1024090517
+                "hash": 56220292,
+                "dominator": 526764053
             },
             "features.3.dw.0.weight": {
                 "bit_width": 8,
@@ -220,8 +220,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3872752823,
-                "dominator": 3872752823
+                "hash": 1672486711,
+                "dominator": 1672486711
             },
             "features.3.dw.0.bias": {
                 "bit_width": 20,
@@ -238,8 +238,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 2433461406,
-                "dominator": 2433461406
+                "hash": 4211465502,
+                "dominator": 4211465502
             },
             "/features/features.3/dw/dw.1/Relu_output_0": {
                 "bit_width": 8,
@@ -256,8 +256,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 4191571627,
-                "dominator": 4191571627
+                "hash": 818491691,
+                "dominator": 818491691
             }
         },
         "/features/features.3/pw/pw.0/Conv": {
@@ -276,8 +276,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3951697602,
-                "dominator": 4191571627
+                "hash": 1918596930,
+                "dominator": 818491691
             },
             "features.3.pw.0.weight": {
                 "bit_width": 8,
@@ -294,8 +294,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 1241107069,
-                "dominator": 1241107069
+                "hash": 1518846205,
+                "dominator": 1518846205
             },
             "features.3.pw.0.bias": {
                 "bit_width": 20,
@@ -312,8 +312,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 3682169676,
-                "dominator": 3682169676
+                "hash": 1120505804,
+                "dominator": 1120505804
             },
             "/features/features.3/pw/pw.1/Relu_output_0": {
                 "bit_width": 8,
@@ -330,8 +330,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 475546193,
-                "dominator": 475546193
+                "hash": 3217768657,
+                "dominator": 3217768657
             }
         },
         "/features/features.4/dw/dw.0/Conv": {
@@ -350,8 +350,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3819854800,
-                "dominator": 475546193
+                "hash": 2154782800,
+                "dominator": 3217768657
             },
             "features.4.dw.0.weight": {
                 "bit_width": 8,
@@ -368,8 +368,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3102657363,
-                "dominator": 3102657363
+                "hash": 895335891,
+                "dominator": 895335891
             },
             "features.4.dw.0.bias": {
                 "bit_width": 20,
@@ -386,8 +386,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 2773829834,
-                "dominator": 2773829834
+                "hash": 2146595146,
+                "dominator": 2146595146
             },
             "/features/features.4/dw/dw.1/Relu_output_0": {
                 "bit_width": 8,
@@ -404,8 +404,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 1531602439,
-                "dominator": 1531602439
+                "hash": 1940725895,
+                "dominator": 1940725895
             }
         },
         "/features/features.4/pw/pw.0/Conv": {
@@ -424,8 +424,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3816179886,
-                "dominator": 1531602439
+                "hash": 56105262,
+                "dominator": 1940725895
             },
             "features.4.pw.0.weight": {
                 "bit_width": 8,
@@ -442,8 +442,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 2602302649,
-                "dominator": 2602302649
+                "hash": 2824375097,
+                "dominator": 2824375097
             },
             "features.4.pw.0.bias": {
                 "bit_width": 20,
@@ -460,8 +460,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 2485046424,
-                "dominator": 2485046424
+                "hash": 767762712,
+                "dominator": 767762712
             },
             "/features/features.4/pw/pw.1/Relu_output_0": {
                 "bit_width": 8,
@@ -478,8 +478,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 1302390605,
-                "dominator": 1302390605
+                "hash": 3687972301,
+                "dominator": 3687972301
             }
         },
         "/features/features.5/dw/dw.0/Conv": {
@@ -498,8 +498,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 2325437660,
-                "dominator": 1302390605
+                "hash": 763500892,
+                "dominator": 3687972301
             },
             "features.5.dw.0.weight": {
                 "bit_width": 8,
@@ -516,8 +516,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3146971183,
-                "dominator": 3146971183
+                "hash": 1383121583,
+                "dominator": 1383121583
             },
             "features.5.dw.0.bias": {
                 "bit_width": 20,
@@ -534,8 +534,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 3219599926,
-                "dominator": 3219599926
+                "hash": 1150800566,
+                "dominator": 1150800566
             },
             "/features/features.5/dw/dw.1/Relu_output_0": {
                 "bit_width": 8,
@@ -552,8 +552,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 442849187,
-                "dominator": 442849187
+                "hash": 1532652067,
+                "dominator": 1532652067
             }
         },
         "/features/features.5/pw/pw.0/Conv": {
@@ -572,8 +572,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 2737234906,
-                "dominator": 442849187
+                "hash": 816950362,
+                "dominator": 1532652067
             },
             "features.5.pw.0.weight": {
                 "bit_width": 8,
@@ -590,8 +590,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 382065461,
-                "dominator": 382065461
+                "hash": 2766635445,
+                "dominator": 2766635445
             },
             "features.5.pw.0.bias": {
                 "bit_width": 20,
@@ -608,8 +608,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 3685622052,
-                "dominator": 3685622052
+                "hash": 352529828,
+                "dominator": 352529828
             },
             "/features/features.5/pw/pw.1/Relu_output_0": {
                 "bit_width": 8,
@@ -626,8 +626,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 761990281,
-                "dominator": 761990281
+                "hash": 60341001,
+                "dominator": 60341001
             }
         },
         "/features/features.6/dw/dw.0/Conv": {
@@ -646,8 +646,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 215276840,
-                "dominator": 761990281
+                "hash": 3089486248,
+                "dominator": 60341001
             },
             "features.6.dw.0.weight": {
                 "bit_width": 8,
@@ -664,8 +664,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 4225673035,
-                "dominator": 4225673035
+                "hash": 1482541515,
+                "dominator": 1482541515
             },
             "features.6.dw.0.bias": {
                 "bit_width": 20,
@@ -682,8 +682,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 651924706,
-                "dominator": 651924706
+                "hash": 1040723298,
+                "dominator": 1040723298
             },
             "/features/features.6/dw/dw.1/Relu_output_0": {
                 "bit_width": 8,
@@ -700,8 +700,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 2985590655,
-                "dominator": 2985590655
+                "hash": 2390125055,
+                "dominator": 2390125055
             }
         },
         "/features/features.6/pw/pw.0/Conv": {
@@ -720,8 +720,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 1520688198,
-                "dominator": 2985590655
+                "hash": 115875014,
+                "dominator": 2390125055
             },
             "features.6.pw.0.weight": {
                 "bit_width": 8,
@@ -738,8 +738,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 193962481,
-                "dominator": 193962481
+                "hash": 3915702385,
+                "dominator": 3915702385
             },
             "features.6.pw.0.bias": {
                 "bit_width": 20,
@@ -756,8 +756,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 3931028720,
-                "dominator": 3931028720
+                "hash": 2968060272,
+                "dominator": 2968060272
             },
             "/features/features.6/pw/pw.1/Relu_output_0": {
                 "bit_width": 8,
@@ -774,8 +774,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 4037127685,
-                "dominator": 4037127685
+                "hash": 2250404997,
+                "dominator": 2250404997
             }
         },
         "/pool/GlobalAveragePool": {
@@ -794,8 +794,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 713681076,
-                "dominator": 4037127685
+                "hash": 4064384308,
+                "dominator": 2250404997
             },
             "/pool/GlobalAveragePool_output_0": {
                 "bit_width": 8,
@@ -812,8 +812,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3698635943,
-                "dominator": 3698635943
+                "hash": 1419751207,
+                "dominator": 1419751207
             }
         },
         "/Flatten": {
@@ -832,8 +832,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 2293882062,
-                "dominator": 3698635943
+                "hash": 2051206478,
+                "dominator": 1419751207
             },
             "/Flatten_output_0": {
                 "bit_width": 8,
@@ -850,8 +850,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 1527365721,
-                "dominator": 3698635943
+                "hash": 542150361,
+                "dominator": 1419751207
             }
         },
         "/fc/Gemm": {
@@ -870,8 +870,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 3341550008,
-                "dominator": 3698635943
+                "hash": 2981205560,
+                "dominator": 1419751207
             },
             "fc.weight": {
                 "bit_width": 8,
@@ -888,8 +888,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 1614772635,
-                "dominator": 1614772635
+                "hash": 3651189787,
+                "dominator": 3651189787
             },
             "fc.bias": {
                 "bit_width": 20,
@@ -906,8 +906,8 @@
                 "state": "PASSIVE",
                 "quant_min": -524288,
                 "quant_max": 524287,
-                "hash": 679894514,
-                "dominator": 679894514
+                "hash": 1502385778,
+                "dominator": 1502385778
             },
             "logits": {
                 "bit_width": 8,
@@ -924,8 +924,8 @@
                 "state": "ACTIVATED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 1365101805,
-                "dominator": 1365101805
+                "hash": 248324973,
+                "dominator": 248324973
             }
         },
         "PPQ_Operation_0": {
@@ -944,8 +944,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 2293882062,
-                "dominator": 3698635943
+                "hash": 2051206478,
+                "dominator": 1419751207
             },
             "PPQ_Variable_0": {
                 "bit_width": 8,
@@ -962,8 +962,8 @@
                 "state": "OVERLAPPED",
                 "quant_min": -128,
                 "quant_max": 127,
-                "hash": 2293882062,
-                "dominator": 3698635943
+                "hash": 2051206478,
+                "dominator": 1419751207
             }
         }
     },
@@ -985,143 +985,143 @@
         "PPQ_Operation_0": "ESPDL_S3_INT8"
     },
     "values": {
-        "3903095950": {
+        "3690927374": {
             "scale": 0.015625,
             "zero_point": 0.0
         },
-        "2266548505": {
+        "1827346329": {
             "scale": 0.015625,
             "zero_point": 0.0
         },
-        "1536288632": {
+        "1920269304": {
             "scale": 0.000244140625,
             "zero_point": 0.0
         },
-        "1813746093": {
+        "2377017389": {
             "scale": 0.0625,
             "zero_point": 0.0
         },
-        "1343703169": {
+        "4229244673": {
             "scale": 0.015625,
             "zero_point": 0.0
         },
-        "413534528": {
+        "524709312": {
             "scale": 0.0009765625,
             "zero_point": 0.0
         },
-        "1024090517": {
+        "526764053": {
             "scale": 0.125,
             "zero_point": 0.0
         },
-        "3872752823": {
+        "1672486711": {
             "scale": 0.015625,
             "zero_point": 0.0
         },
-        "2433461406": {
+        "4211465502": {
             "scale": 0.001953125,
             "zero_point": 0.0
         },
-        "4191571627": {
-            "scale": 0.125,
-            "zero_point": 0.0
-        },
-        "1241107069": {
-            "scale": 0.015625,
-            "zero_point": 0.0
-        },
-        "3682169676": {
-            "scale": 0.001953125,
-            "zero_point": 0.0
-        },
-        "475546193": {
+        "818491691": {
             "scale": 0.25,
             "zero_point": 0.0
         },
-        "3102657363": {
+        "1518846205": {
             "scale": 0.015625,
             "zero_point": 0.0
         },
-        "2773829834": {
+        "1120505804": {
             "scale": 0.00390625,
             "zero_point": 0.0
         },
-        "1531602439": {
-            "scale": 0.125,
-            "zero_point": 0.0
-        },
-        "2602302649": {
-            "scale": 0.015625,
-            "zero_point": 0.0
-        },
-        "2485046424": {
-            "scale": 0.001953125,
-            "zero_point": 0.0
-        },
-        "1302390605": {
-            "scale": 0.125,
-            "zero_point": 0.0
-        },
-        "3146971183": {
-            "scale": 0.015625,
-            "zero_point": 0.0
-        },
-        "3219599926": {
-            "scale": 0.001953125,
-            "zero_point": 0.0
-        },
-        "442849187": {
-            "scale": 0.125,
-            "zero_point": 0.0
-        },
-        "382065461": {
-            "scale": 0.015625,
-            "zero_point": 0.0
-        },
-        "3685622052": {
-            "scale": 0.001953125,
-            "zero_point": 0.0
-        },
-        "761990281": {
+        "3217768657": {
             "scale": 0.25,
             "zero_point": 0.0
         },
-        "4225673035": {
+        "895335891": {
             "scale": 0.015625,
             "zero_point": 0.0
         },
-        "651924706": {
+        "2146595146": {
             "scale": 0.00390625,
             "zero_point": 0.0
         },
-        "2985590655": {
+        "1940725895": {
+            "scale": 0.125,
+            "zero_point": 0.0
+        },
+        "2824375097": {
+            "scale": 0.015625,
+            "zero_point": 0.0
+        },
+        "767762712": {
+            "scale": 0.001953125,
+            "zero_point": 0.0
+        },
+        "3687972301": {
             "scale": 0.25,
             "zero_point": 0.0
         },
-        "193962481": {
+        "1383121583": {
             "scale": 0.015625,
             "zero_point": 0.0
         },
-        "3931028720": {
+        "1150800566": {
             "scale": 0.00390625,
             "zero_point": 0.0
         },
-        "4037127685": {
+        "1532652067": {
+            "scale": 0.0625,
+            "zero_point": 0.0
+        },
+        "2766635445": {
+            "scale": 0.015625,
+            "zero_point": 0.0
+        },
+        "352529828": {
+            "scale": 0.0009765625,
+            "zero_point": 0.0
+        },
+        "60341001": {
+            "scale": 0.25,
+            "zero_point": 0.0
+        },
+        "1482541515": {
+            "scale": 0.015625,
+            "zero_point": 0.0
+        },
+        "1040723298": {
+            "scale": 0.00390625,
+            "zero_point": 0.0
+        },
+        "2390125055": {
+            "scale": 0.25,
+            "zero_point": 0.0
+        },
+        "3915702385": {
+            "scale": 0.015625,
+            "zero_point": 0.0
+        },
+        "2968060272": {
+            "scale": 0.00390625,
+            "zero_point": 0.0
+        },
+        "2250404997": {
             "scale": 0.5,
             "zero_point": 0.0
         },
-        "3698635943": {
+        "1419751207": {
             "scale": 0.25,
             "zero_point": 0.0
         },
-        "1614772635": {
-            "scale": 0.015625,
+        "3651189787": {
+            "scale": 0.0078125,
             "zero_point": 0.0
         },
-        "679894514": {
-            "scale": 0.00390625,
+        "1502385778": {
+            "scale": 0.001953125,
             "zero_point": 0.0
         },
-        "1365101805": {
+        "248324973": {
             "scale": 0.25,
             "zero_point": 0.0
         }
