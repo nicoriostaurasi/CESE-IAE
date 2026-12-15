@@ -45,7 +45,7 @@ from phase2.models import (
     load_student_checkpoint,
 )
 from phase2.screen_arch import auto_trim_oro_cfg, screen_pytorch_module
-from phase4.diag_qat_transfer import run_diag_qat_transfer
+from phase4.diag_qat_transfer import diff_esp_ppq_scale_tables, run_diag_qat_transfer
 from phase4.eval_val import read_espdl_input_scale, run_eval_val_subprocess
 from phase4.quant_hardening import (
     apply_cle_auto,
@@ -57,9 +57,10 @@ from phase4.quant_hardening import (
 from phase4.splits import load_gpu_splits
 from phase4.trainer import atomic_torch_save, atomic_write_text, load_teacher_model, train_recipe_v2
 
-PIPELINE_VERSION = "phase4"
+PIPELINE_VERSION = "phase5"
 MIN_LONG_EPOCHS = 250
 COMPETITION_VAL_GATE = 0.640
+ORO_VAL_UPGRADE_GATE = 0.600
 
 
 def _exp01_variant(c3: int, c2: int | None = None) -> dict[str, Any]:
@@ -67,6 +68,16 @@ def _exp01_variant(c3: int, c2: int | None = None) -> dict[str, Any]:
     if c2 is not None:
         cfg["stages"][1][1] = int(c2)
     cfg["stages"][2][1] = int(c3)
+    return cfg
+
+
+def _exp06b_cfg() -> dict[str, Any]:
+    cfg = copy.deepcopy(EXPERIMENT_SPECS["EXP-06a"]["cfg"])
+    cfg["stages"] = [
+        ["qarep", 28, 1, 1],
+        ["dws", 64, 2, 2, {"qa_dw": True}],
+        ["dws", 120, 2, 2, {"se": False, "qa_dw": True}],
+    ]
     return cfg
 
 
@@ -134,6 +145,20 @@ PRESETS: dict[str, dict[str, Any]] = {
             "wd_dw_mult": 0.20,
         },
         "note": "oro (35K params): CutMix disabled and Logit-Std KD to avoid underfitting",
+    },
+    "EXP-06b": {
+        "cfg": _exp06b_cfg,
+        "projected_score": 0.0396,
+        "auto_trim_oro": False,
+        "enforce": {
+            "cutmix_prob": 0.0,
+            "kd_mode": "logit_std",
+            "alpha": 0.45,
+            "T": 3.0,
+            "wd": 2e-4,
+            "wd_dw_mult": 0.20,
+        },
+        "note": "oro upgrade (46,124 params, c2=64, c3=120, ~61.98 KiB real .espdl, 15.0 KiB RAM, 1.928M MACs)",
     },
 }
 
@@ -203,6 +228,7 @@ class RunConfig:
     qat_stage1_unfrozen_epochs: int = 0
     qat_stage1_lr: float = 1e-4
     competition_val_gate: float = COMPETITION_VAL_GATE
+    oro_val_gate: float = ORO_VAL_UPGRADE_GATE
     # test / smoke hooks
     allow_short: bool = False
     max_train: int | None = None
@@ -960,6 +986,30 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
     )
 
     write_metrics_csv(run_dir / f"{name}_metrics.csv", tr["history"], qat_info.get("history", []))
+    ptq_json_side = ptq0_espdl.with_suffix(".json")
+    qat_json_side = qat_espdl.with_suffix(".json")
+    if ev_qat is not None and ptq_json_side.is_file() and qat_json_side.is_file():
+        qat_scale_diff = diff_esp_ppq_scale_tables(ptq_json_side, qat_json_side)
+        emit(
+            f"[{name}] PoT scale diff (ptq0 vs qat): total={qat_scale_diff['total_shifts']} "
+            f"(weights={qat_scale_diff['n_weight_shifts']}, acts={qat_scale_diff['n_act_shifts']}, "
+            f"biases={qat_scale_diff['n_bias_shifts']})"
+        )
+        for sh in qat_scale_diff["weight_shifts"] + qat_scale_diff["act_shifts"] + qat_scale_diff["bias_shifts"]:
+            emit(f"  [scale-shift] {sh['tensor']}: {sh['ptq0_scale']} -> {sh['qat_scale']} ({sh['op']})")
+    else:
+        qat_scale_diff = {
+            "total_shifts": 0,
+            "n_weight_shifts": 0,
+            "n_act_shifts": 0,
+            "n_bias_shifts": 0,
+            "weight_shifts": [],
+            "act_shifts": [],
+            "bias_shifts": [],
+        }
+
+    final_input_scale = read_espdl_input_scale(src_espdl.with_suffix(".json"))
+    oro_gate_ok = _compute_oro_upgrade_gate_ok(src_ev, final_input_scale, rc.oro_val_gate)
     summary = {
         "run_name": name,
         "exp_spec": rc.exp_spec,
@@ -994,6 +1044,10 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "qat_act_overflow_lambda": rc.qat_act_overflow_lambda,
         "qat_max_act_overflow": qat_info.get("max_act_overflow"),
         "qat_unwrapped_fp32_val": qat_info.get("unwrapped_pytorch_fp32_val"),
+        "qat_scale_shifts_count": qat_scale_diff["total_shifts"],
+        "qat_act_scale_shifts": qat_scale_diff["act_shifts"],
+        "qat_weight_scale_shifts": qat_scale_diff["weight_shifts"],
+        "qat_bias_scale_shifts": qat_scale_diff["bias_shifts"],
         "run_cle": rc.run_cle,
         "val_int8": src_ev["acc_int8"],
         "val_fp32": src_ev.get("acc_float"),
@@ -1006,16 +1060,21 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "score": src_ev.get("score"),
         "tiers": src_ev.get("niveles"),
         "competes": src_ev.get("compite"),
-        "input_scale": read_espdl_input_scale(src_espdl.with_suffix(".json")),
+        "input_scale": final_input_scale,
         "competition_val_gate": rc.competition_val_gate,
         "competition_gate_ok": bool(src_ev["acc_int8"] >= rc.competition_val_gate and src_ev.get("clears_bronce_buf", False)),
+        "oro_val_gate": rc.oro_val_gate,
+        "oro_upgrade_gate_ok": oro_gate_ok,
         "cle_pairs": cle_pairs,
         "fuse_diff": fuse_diff,
         "test_split_used": False,
     }
     atomic_write_text(run_dir / f"{name}_summary.json", json.dumps(summary, indent=2))
     _set_checkpoint_stage(ckpt_path, "done")
-    emit(f"[{name}] winner={winner} val int8={summary['val_int8']:.2%} score={summary['score']} gate_ok={summary['competition_gate_ok']}")
+    emit(
+        f"[{name}] winner={winner} val int8={summary['val_int8']:.2%} score={summary['score']} "
+        f"comp_gate_ok={summary['competition_gate_ok']} oro_gate_ok={oro_gate_ok}"
+    )
     return {"summary": summary, "ptq0": ev_ptq0, "qat": ev_qat, "train": tr, "qat_info": qat_info}
 
 
@@ -1160,6 +1219,23 @@ def _compute_competition_gate_ok(
         clears_buf = float(ev["acc_int8"]) >= float(val_gate)
     scale_ok = input_scale is not None and abs(float(input_scale) - 0.015625) < 1e-9
     return bool(float(ev["acc_int8"]) >= float(val_gate) and clears_buf and scale_ok)
+
+
+def _compute_oro_upgrade_gate_ok(
+    ev: dict[str, Any],
+    input_scale: float | None,
+    val_gate: float = ORO_VAL_UPGRADE_GATE,
+) -> bool:
+    nivs = list(ev.get("niveles") or [])
+    scale_ok = input_scale is not None and abs(float(input_scale) - 0.015625) < 1e-9
+    return bool(
+        "Oro" in nivs
+        and float(ev.get("acc_int8", 0.0)) >= float(val_gate)
+        and float(ev.get("pesos_kib", 999.0)) <= 64.0
+        and float(ev.get("pico_activaciones_kib", 999.0)) <= 16.0
+        and float(ev.get("macs_m", 999.0)) <= 2.00
+        and scale_ok
+    )
 
 
 def _build_ablation_row(

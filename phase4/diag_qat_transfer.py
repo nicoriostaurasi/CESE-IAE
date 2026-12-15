@@ -290,6 +290,76 @@ def run_diag_qat_transfer(
     return summary
 
 
+def _extract_esp_ppq_tensor_scales(model_json_path: Path | str) -> dict[str, dict[str, Any]]:
+    data = json.loads(Path(model_json_path).read_text(encoding="utf-8"))
+    values = data.get("values", {})
+    configs = data.get("configs", {})
+    out: dict[str, dict[str, Any]] = {}
+    for op_name, tensors in configs.items():
+        if not isinstance(tensors, dict):
+            continue
+        for tname, tcfg in tensors.items():
+            if not isinstance(tcfg, dict):
+                continue
+            dom = tcfg.get("dominator", tcfg.get("hash"))
+            entry = values.get(str(dom), {}) if dom is not None else {}
+            scale = float(entry["scale"]) if isinstance(entry, dict) and "scale" in entry else None
+            if scale is None:
+                continue
+            if tname not in out:
+                out[tname] = {
+                    "tensor": tname,
+                    "op": op_name,
+                    "scale": scale,
+                    "bit_width": tcfg.get("bit_width"),
+                    "state": tcfg.get("state"),
+                }
+    return out
+
+
+def diff_esp_ppq_scale_tables(
+    ptq_json_path: Path | str, qat_json_path: Path | str
+) -> dict[str, Any]:
+    """Diffs per-tensor PoT scales between two esp-ppq `.json` exports (weights, activations, biases)."""
+    s_ptq = _extract_esp_ppq_tensor_scales(ptq_json_path)
+    s_qat = _extract_esp_ppq_tensor_scales(qat_json_path)
+    weight_shifts: list[dict[str, Any]] = []
+    act_shifts: list[dict[str, Any]] = []
+    bias_shifts: list[dict[str, Any]] = []
+    for tname in sorted(set(s_ptq) | set(s_qat)):
+        a = s_ptq.get(tname)
+        b = s_qat.get(tname)
+        sc_a = a["scale"] if a else None
+        sc_b = b["scale"] if b else None
+        if sc_a == sc_b:
+            continue
+        meta = b or a or {}
+        rec = {
+            "tensor": tname,
+            "op": meta.get("op"),
+            "ptq0_scale": sc_a,
+            "qat_scale": sc_b,
+            "bit_width": meta.get("bit_width"),
+            "state": meta.get("state"),
+        }
+        if tname.endswith(".weight"):
+            weight_shifts.append(rec)
+        elif tname.endswith(".bias"):
+            bias_shifts.append(rec)
+        else:
+            act_shifts.append(rec)
+    total = len(weight_shifts) + len(act_shifts) + len(bias_shifts)
+    return {
+        "total_shifts": total,
+        "n_weight_shifts": len(weight_shifts),
+        "n_act_shifts": len(act_shifts),
+        "n_bias_shifts": len(bias_shifts),
+        "weight_shifts": weight_shifts,
+        "act_shifts": act_shifts,
+        "bias_shifts": bias_shifts,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--run-dir", type=Path, required=True)

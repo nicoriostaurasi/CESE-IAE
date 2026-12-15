@@ -49,6 +49,7 @@ from phase4.trainer import (
 
 VALID_CALIB_MODES = ("esp_ppq", "kl", "abs_max")
 VALID_SELECT_BEST_MODES = ("max_raw_ema", "ema", "raw")
+EMA_TIE_TOLERANCE = 5e-4
 
 
 def compute_pot_scale_esp_ppq(abs_max: torch.Tensor, divisor: float = 127.5) -> torch.Tensor:
@@ -683,15 +684,39 @@ def _eval_acc(model: nn.Module, x: torch.Tensor, y: torch.Tensor, bs: int = 512)
 
 
 def _select_qat_candidate(
-    qat_model: nn.Module, ema_model: nn.Module, acc_raw: float, acc_ema: float, mode: str
+    qat_model: nn.Module,
+    ema_model: nn.Module,
+    acc_raw: float,
+    acc_ema: float,
+    mode: str,
+    *,
+    ema_tie_tol: float = EMA_TIE_TOLERANCE,
 ) -> tuple[float, str, nn.Module]:
     if mode == "max_raw_ema":
-        if acc_ema >= acc_raw:
+        if acc_ema >= acc_raw - ema_tie_tol:
             return acc_ema, "ema", ema_model
         return acc_raw, "raw", qat_model
     if mode == "raw":
         return acc_raw, "raw", qat_model
     return acc_ema, "ema", ema_model
+
+
+def _should_replace_best_qat(
+    cand_acc: float,
+    cand_branch: str,
+    best_acc: float,
+    best_branch: str,
+    mode: str,
+    *,
+    ema_tie_tol: float = EMA_TIE_TOLERANCE,
+) -> bool:
+    """Breaks exact and <= 0.05 pp near-ties in favor of the smoother EMA branch."""
+    if mode == "max_raw_ema" and best_branch != "ep0":
+        if best_branch == "raw" and cand_branch == "ema":
+            return cand_acc >= best_acc - ema_tie_tol
+        if best_branch == "ema" and cand_branch == "raw":
+            return cand_acc > best_acc + ema_tie_tol
+    return cand_acc > best_acc
 
 
 def _run_qat_stage_loop(
@@ -778,7 +803,7 @@ def _run_qat_stage_loop(
             cand_acc, cand_branch, cand_src = _select_qat_candidate(
                 qat_model, ema.ema, acc_raw, acc_ema, qat_select_best_mode
             )
-            if cand_acc > best_acc:
+            if _should_replace_best_qat(cand_acc, cand_branch, best_acc, best_branch, qat_select_best_mode):
                 best_acc = cand_acc
                 best_epoch = ep
                 best_branch = cand_branch
