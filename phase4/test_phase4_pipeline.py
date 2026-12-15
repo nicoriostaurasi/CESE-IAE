@@ -7,7 +7,9 @@ Strictly complies with Rule 1 (never reads the CIFAR-100 `test` split).
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import sys
 import tempfile
 import traceback
@@ -350,6 +352,239 @@ def test_fp32_fingerprint_stable_vs_db14855_and_post_fingerprint_updates(tmp_pat
         assert rc_alt.post_fingerprint("deadbeef", git_sha="db14855") != post_base
 
 
+def test_promotion_syncs_stale_eval_json_and_records_end_to_end_drop(tmp_path, monkeypatch):
+    """Promotion overwrites stale {name}.eval.json and logs end_to_end_quant_drop_pp in summary."""
+    cfg = _basic_res_cfg()
+    torch.manual_seed(0)
+    model = build_model_from_cfg(cfg)
+    name = "promo_test"
+    best_ema_p = tmp_path / f"{name}.best_ema_fp32.pth"
+    best_p = tmp_path / "best_fp32.pth"
+    for p in (best_ema_p, best_p):
+        torch.save({"cfg": cfg, "state_dict": model.state_dict(), "best_epoch": 10}, p)
+
+    xtr, ytr = _synth(16, seed=1)
+    xcal, _ = _synth(16, seed=2)
+    xva, yva = _synth(16, seed=3)
+    monkeypatch.setattr(
+        colab_runner,
+        "load_gpu_splits",
+        lambda dev: {"xtr": xtr, "ytr": ytr, "xcal": xcal, "xva_eval": xva, "yva_eval": yva},
+    )
+    monkeypatch.setattr(
+        colab_runner,
+        "train_recipe_v2",
+        lambda **_kw: {
+            "best_pth": best_p,
+            "best_ema_pth": best_ema_p,
+            "best_val_fp32": 0.6593,
+            "best_epoch": 344,
+            "selected_fp32_stage": "anneal",
+            "best_main_acc": 0.6571,
+            "best_main_epoch": 315,
+            "best_anneal_acc": 0.6593,
+            "best_anneal_epoch": 344,
+            "fp32_fingerprint": "fp_dummy",
+            "early_stopped": False,
+            "stop_epoch": None,
+            "anneal_start_epoch": 335,
+            "history": [],
+        },
+    )
+
+    scores = {"ptq0": 0.6368, "qat": 0.6546}
+
+    def fake_eval(onnx_path, json_out, *, espdl_path=None, device="cpu", n_val=None, **_kw):
+        stem = Path(onnx_path).stem
+        acc_i = scores["qat"] if stem.endswith("_qat") else scores["ptq0"]
+        if espdl_path is not None:
+            ep = Path(espdl_path)
+            ep.write_bytes(f"espdl-{stem}".encode())
+            ep.with_suffix(".json").write_text(
+                json.dumps({"inputs": {"x": {"scale": 0.015625}}}), encoding="utf-8"
+            )
+        payload = {
+            "modelo": Path(onnx_path).name,
+            "acc_int8": acc_i,
+            "acc_float": 0.6586,
+            "drop_fp32_int8_pp": round((0.6586 - acc_i) * 100.0, 3),
+            "pesos_kib": 80.02,
+            "pico_activaciones_kib": 20.0,
+            "macs": 2842000,
+            "macs_m": 2.842,
+            "score": 0.05346,
+            "niveles": ["Bronce", "Plata"],
+            "compite": True,
+            "clears_bronce_buf": True,
+        }
+        Path(json_out).write_text(json.dumps(payload), encoding="utf-8")
+        return payload
+
+    monkeypatch.setattr(colab_runner, "run_eval_val_subprocess", fake_eval)
+
+    rc = colab_runner.RunConfig.for_spec(
+        "custom",
+        run_name=name,
+        run_dir=tmp_path,
+        custom_cfg=cfg,
+        epochs=2,
+        anneal_epochs=1,
+        bs=16,
+        warmup_epochs=0,
+        qat_epochs=1,
+        use_teacher=False,
+        early_stop=False,
+        allow_short=True,
+        device="cpu",
+    )
+
+    # Pre-seed stale ablation metadata that must be overwritten when QAT wins.
+    stale_eval = tmp_path / f"{name}.eval.json"
+    stale_eval.write_text(json.dumps({"modelo": f"{name}_QAT-G.onnx", "acc_int8": 0.6542}), encoding="utf-8")
+
+    res_qat = colab_runner.run_pipeline(rc, log=lambda _m: None)
+    assert res_qat["summary"]["winner"] == "qat"
+    assert res_qat["summary"]["quant_drop_pp"] == round((0.6586 - 0.6546) * 100.0, 3)
+    assert res_qat["summary"]["end_to_end_quant_drop_pp"] == round((0.6593 - 0.6546) * 100.0, 3)
+    ev_after_qat = json.loads(stale_eval.read_text(encoding="utf-8"))
+    assert ev_after_qat["modelo"] == f"{name}.onnx"
+    assert ev_after_qat["promoted_from_modelo"] == f"{name}_qat.onnx"
+    assert ev_after_qat["promoted_winner"] == "qat"
+    assert ev_after_qat["acc_int8"] == 0.6546
+
+    # When PTQ-0 wins, stale {name}.eval.json must update to ptq0.
+    scores["ptq0"] = 0.6400
+    scores["qat"] = 0.6350
+    rc_ptq = colab_runner.RunConfig.for_spec(
+        "custom",
+        run_name=name,
+        run_dir=tmp_path,
+        custom_cfg=cfg,
+        epochs=2,
+        anneal_epochs=1,
+        bs=16,
+        warmup_epochs=0,
+        qat_epochs=1,
+        use_teacher=False,
+        early_stop=False,
+        force_rerun_post=True,
+        allow_short=True,
+        device="cpu",
+    )
+    res_ptq = colab_runner.run_pipeline(rc_ptq, log=lambda _m: None)
+    assert res_ptq["summary"]["winner"] == "ptq0"
+    assert res_ptq["summary"]["end_to_end_quant_drop_pp"] == round((0.6593 - 0.6400) * 100.0, 3)
+    ev_after_ptq = json.loads(stale_eval.read_text(encoding="utf-8"))
+    assert ev_after_ptq["modelo"] == f"{name}.onnx"
+    assert ev_after_ptq["promoted_from_modelo"] == f"{name}_ptq0.onnx"
+    assert ev_after_ptq["promoted_winner"] == "ptq0"
+    assert ev_after_ptq["acc_int8"] == 0.6400
+
+    # Ablation promotion also syncs {name}.eval.json and end_to_end_quant_drop_pp.
+    ab_onnx = tmp_path / f"{name}_QAT-G.onnx"
+    ab_espdl = tmp_path / f"{name}_QAT-G.espdl"
+    ab_eval = tmp_path / f"{name}_QAT-G.eval.json"
+    ab_onnx.write_bytes(b"onnx-ab")
+    ab_espdl.write_bytes(b"espdl-ab")
+    ab_espdl.with_suffix(".json").write_text(json.dumps({"inputs": {"x": {"scale": 0.015625}}}), encoding="utf-8")
+    ab_eval.write_text(
+        json.dumps(
+            {
+                "modelo": ab_onnx.name,
+                "acc_int8": 0.6550,
+                "acc_float": 0.6580,
+                "drop_fp32_int8_pp": 0.30,
+                "pesos_kib": 80.02,
+                "pico_activaciones_kib": 20.0,
+                "macs": 2842000,
+                "macs_m": 2.842,
+                "score": 0.05346,
+                "niveles": ["Bronce", "Plata"],
+                "compite": True,
+                "clears_bronce_buf": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    promoted, msg = colab_runner._promote_winning_ablation(
+        rc,
+        tmp_path,
+        {
+            "variant": "QAT-G",
+            "val_int8": 0.6550,
+            "input_scale": 0.015625,
+            "competition_gate_ok": True,
+            "run_cle": True,
+            "two_stage": False,
+            "onnx_path": str(ab_onnx),
+            "espdl_path": str(ab_espdl),
+            "eval_json_path": str(ab_eval),
+        },
+    )
+    assert promoted is True, msg
+    ev_after_ab = json.loads(stale_eval.read_text(encoding="utf-8"))
+    assert ev_after_ab["modelo"] == f"{name}.onnx"
+    assert ev_after_ab["promoted_from_modelo"] == f"{name}_QAT-G.onnx"
+    assert ev_after_ab["promoted_winner"] == "ablation:QAT-G"
+    assert ev_after_ab["acc_int8"] == 0.6550
+    sum_after_ab = json.loads((tmp_path / f"{name}_summary.json").read_text(encoding="utf-8"))
+    assert sum_after_ab["end_to_end_quant_drop_pp"] == round((0.6593 - 0.6550) * 100.0, 3)
+
+
+def test_qat_determinism_flags_and_bit_identical_cpu_runs():
+    """configure_deterministic_mode enforces flags and run_pot_qat yields bit-identical CPU runs."""
+    torch.manual_seed(123)
+    fused, _ = fuse_model(build_model_from_cfg(_dws_maxpool_cfg()), verify=False)
+    xtr, ytr = _synth(32, seed=11)
+    xva, yva = _synth(16, seed=19)
+
+    m1, info1 = run_pot_qat(
+        fused,
+        xtr,
+        ytr,
+        xva,
+        yva,
+        x_calib=xva,
+        epochs=2,
+        bs=16,
+        lr=5e-5,
+        warmup_epochs=1,
+        seed=42,
+        quantize_aux_ops=True,
+        freeze_act_scales=True,
+        calib_mode="abs_max",
+        log=lambda _m: None,
+    )
+    assert torch.backends.cudnn.deterministic is True
+    assert torch.backends.cudnn.benchmark is False
+    assert torch.are_deterministic_algorithms_enabled() is True
+    assert os.environ.get("CUBLAS_WORKSPACE_CONFIG") == ":4096:8"
+
+    m2, info2 = run_pot_qat(
+        fused,
+        xtr,
+        ytr,
+        xva,
+        yva,
+        x_calib=xva,
+        epochs=2,
+        bs=16,
+        lr=5e-5,
+        warmup_epochs=1,
+        seed=42,
+        quantize_aux_ops=True,
+        freeze_act_scales=True,
+        calib_mode="abs_max",
+        log=lambda _m: None,
+    )
+    assert info1["determinism"] == info2["determinism"]
+    assert info1["history"] == info2["history"]
+    sd1, sd2 = m1.state_dict(), m2.state_dict()
+    assert sd1.keys() == sd2.keys()
+    for k in sd1:
+        assert torch.equal(sd1[k], sd2[k]), f"Non-deterministic tensor drift in {k}"
+
+
 class _MiniMonkeyPatch:
     def __init__(self) -> None:
         self._undo: list[tuple[Any, str, Any]] = []
@@ -383,8 +618,18 @@ def _run_standalone() -> int:
         with tempfile.TemporaryDirectory() as tmp:
             test_fp32_fingerprint_stable_vs_db14855_and_post_fingerprint_updates(Path(tmp))
 
+    def _fn_promo():
+        mp = _MiniMonkeyPatch()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                test_promotion_syncs_stale_eval_json_and_records_end_to_end_drop(Path(tmp), mp)
+        finally:
+            mp.undo()
+
     cases.append(("test_unwrap_pot_qat_exact_equivalence_and_stage2_ep0_floor", _fn_unwrap))
     cases.append(("test_fp32_fingerprint_stable_vs_db14855_and_post_fingerprint_updates", _fn_fp))
+    cases.append(("test_promotion_syncs_stale_eval_json_and_records_end_to_end_drop", _fn_promo))
+    cases.append(("test_qat_determinism_flags_and_bit_identical_cpu_runs", test_qat_determinism_flags_and_bit_identical_cpu_runs))
 
     for name, fn in cases:
         try:

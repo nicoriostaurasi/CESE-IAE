@@ -17,6 +17,8 @@ import hashlib
 import json
 import os
 import shutil
+
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 import subprocess
 import sys
 import tempfile
@@ -45,7 +47,13 @@ from phase2.models import (
 from phase2.screen_arch import auto_trim_oro_cfg, screen_pytorch_module
 from phase4.diag_qat_transfer import run_diag_qat_transfer
 from phase4.eval_val import read_espdl_input_scale, run_eval_val_subprocess
-from phase4.quant_hardening import apply_cle_auto, quiet_esp_ppq_io, recalibrate_with_esp_ppq, run_pot_qat
+from phase4.quant_hardening import (
+    apply_cle_auto,
+    configure_deterministic_mode,
+    quiet_esp_ppq_io,
+    recalibrate_with_esp_ppq,
+    run_pot_qat,
+)
 from phase4.splits import load_gpu_splits
 from phase4.trainer import atomic_torch_save, atomic_write_text, load_teacher_model, train_recipe_v2
 
@@ -683,6 +691,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
             emit(f"[{name}] Reusing cached PoT-QAT artifacts matching post_fp={post_fp[:10]}")
         else:
             _set_checkpoint_stage(ckpt_path, "qat")
+            configure_deterministic_mode(rc.seed, warn_only=True)
             esp_json_p = ptq0_espdl.with_suffix(".json")
             recalib_cb = None
             if rc.qat_stage1_unfrozen_epochs > 0:
@@ -739,13 +748,19 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
     src_onnx = qat_onnx if winner == "qat" else ptq0_onnx
     src_espdl = qat_espdl if winner == "qat" else ptq0_espdl
     final_onnx = run_dir / f"{name}.onnx"
-    shutil.copyfile(src_onnx, final_onnx)
+    _atomic_copy_file(src_onnx, final_onnx)
     if src_espdl.is_file():
-        shutil.copyfile(src_espdl, run_dir / f"{name}.espdl")
+        _atomic_copy_file(src_espdl, run_dir / f"{name}.espdl")
     for ext in (".json", ".info"):
         side = src_espdl.with_suffix(ext)
         if side.is_file():
-            shutil.copyfile(side, run_dir / f"{name}{ext}")
+            _atomic_copy_file(side, run_dir / f"{name}{ext}")
+    _write_promoted_eval_json(
+        run_dir / f"{name}.eval.json",
+        src_ev,
+        final_onnx_name=final_onnx.name,
+        winner=winner,
+    )
 
     write_metrics_csv(run_dir / f"{name}_metrics.csv", tr["history"], qat_info.get("history", []))
     summary = {
@@ -783,6 +798,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "val_int8": src_ev["acc_int8"],
         "val_fp32": src_ev.get("acc_float"),
         "quant_drop_pp": src_ev.get("drop_fp32_int8_pp"),
+        "end_to_end_quant_drop_pp": round((float(tr["best_val_fp32"]) - float(src_ev["acc_int8"])) * 100.0, 3),
         "espdl_kib": src_ev.get("pesos_kib"),
         "peak_sram_kib": src_ev.get("pico_activaciones_kib"),
         "macs": src_ev.get("macs"),
@@ -919,6 +935,22 @@ def _atomic_copy_file(src: Path, dst: Path) -> None:
     os.replace(tmp, dst)
 
 
+def _write_promoted_eval_json(
+    dst: Path,
+    src_ev: dict[str, Any],
+    *,
+    final_onnx_name: str,
+    winner: str,
+) -> None:
+    payload = copy.deepcopy(src_ev)
+    orig_model = payload.get("modelo")
+    if orig_model and orig_model != final_onnx_name:
+        payload["promoted_from_modelo"] = orig_model
+    payload["modelo"] = final_onnx_name
+    payload["promoted_winner"] = winner
+    atomic_write_text(dst, json.dumps(payload, indent=2))
+
+
 def _compute_competition_gate_ok(
     ev: dict[str, Any], input_scale: float | None, val_gate: float
 ) -> bool:
@@ -1029,7 +1061,12 @@ def _promote_winning_ablation(
         side = v_espdl.with_suffix(ext)
         if side.is_file():
             _atomic_copy_file(side, run_dir / f"{name}{ext}")
-    _atomic_copy_file(v_eval, run_dir / f"{name}.eval.json")
+    _write_promoted_eval_json(
+        run_dir / f"{name}.eval.json",
+        ev,
+        final_onnx_name=final_onnx.name,
+        winner=f"ablation:{best_row['variant']}",
+    )
 
     updated = dict(prev_summary)
     updated.update(
@@ -1043,6 +1080,15 @@ def _promote_winning_ablation(
             "val_int8": ev["acc_int8"],
             "val_fp32": ev.get("acc_float"),
             "quant_drop_pp": ev.get("drop_fp32_int8_pp"),
+            **(
+                {
+                    "end_to_end_quant_drop_pp": round(
+                        (float(prev_summary["fp32_best_ema_val"]) - float(ev["acc_int8"])) * 100.0, 3
+                    )
+                }
+                if prev_summary.get("fp32_best_ema_val") is not None
+                else {}
+            ),
             "espdl_kib": ev.get("pesos_kib"),
             "peak_sram_kib": ev.get("pico_activaciones_kib"),
             "macs": ev.get("macs"),
@@ -1257,6 +1303,7 @@ def run_qat_ablation_suite(
                     return recalibrate_with_esp_ppq(s1_mod, sp_loc["xcal"], ab_dir / "recalib_tmp", tag=f"{name}_{_tag}_s1")
             recalib_cb = _recalib
 
+        configure_deterministic_mode(run_cfg.seed, warn_only=True)
         qat_m, qat_info = run_pot_qat(
             base_mod,
             sp_loc["xtr"],

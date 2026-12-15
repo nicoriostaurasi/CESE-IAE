@@ -545,10 +545,10 @@ def test_phase4_notebook_structure_ast_and_section11():
     for flag in (
         'QAT_CALIB_MODE = "esp_ppq"',
         "QAT_FREEZE_ACT_SCALES = True",
-        "QAT_LR = 5e-5",
+        "QAT_LR = 3e-5",
         "QAT_SELF_KD_ALPHA = 0.80",
         "KURE_LAMBDA = 0.0",
-        "FORCE_RERUN_POST = True",
+        "FORCE_RERUN_POST = False",
         "FORCE_RETRAIN_FP32 = False",
     ):
         assert flag in sec5
@@ -558,6 +558,8 @@ def test_phase4_notebook_structure_ast_and_section11():
     assert "check_completed_cache" in sec8
 
     sec11 = by_id["sec-11-diag-ablation-code"]["source"]
+    assert "RUN_DIAG_TRANSFER = False" in sec11
+    assert "RUN_QAT_ABLATIONS = False" in sec11
     assert "diag_qat_transfer.run_diag_qat_transfer" in sec11
     assert "colab_runner.run_qat_ablation_suite" in sec11
 

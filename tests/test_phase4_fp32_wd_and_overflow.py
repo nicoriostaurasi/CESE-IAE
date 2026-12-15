@@ -206,12 +206,15 @@ def test_notebook_fresh_fp32_defaults_and_empty_outputs():
 
     sec5 = by_id["sec-5-config-code"]["source"]
     for needle in (
-        'EXP_SPEC = "EXP-01-c3_96"',
-        'RUN_NAME = "exp01_c3_96_p4_long350"',
+        'EXP_SPEC = "EXP-01-c3_80"',
+        'RUN_NAME = "exp01_c3_80_p4_long350"',
+        "ANNEAL_EPOCHS = 10",
         "WD_DW_MULT = 0.10",
-        "WD_FC_MULT = 2.0",
+        "WD_FC_MULT = 2.5",
         "PREFER_ANNEALED_CHECKPOINT = False",
         "RUN_CLE = True",
+        "FORCE_RERUN_POST = False",
+        "QAT_LR = 3e-5",
         "QAT_TWO_STAGE = False",
         "QAT_STAGE1_UNFROZEN_EPOCHS = 5 if QAT_TWO_STAGE else 0",
         "QAT_SELF_KD_ALPHA = 0.80",

@@ -7,9 +7,12 @@ import copy
 import io
 import json
 import math
+import os
 import random
 import sys
 import tempfile
+
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 from pathlib import Path
 from typing import Any, Callable
 
@@ -619,12 +622,39 @@ def kure_loss(model: nn.Module, target_kurtosis: float = 1.8, eps: float = 1e-6)
     return torch.stack(terms).mean()
 
 
-def _set_seeds(seed: int) -> None:
+def configure_deterministic_mode(seed: int, *, warn_only: bool = True) -> dict[str, Any]:
+    """Configures Python/NumPy/PyTorch/cuDNN/cuBLAS deterministic execution for QAT.
+
+    Uses `warn_only=True` for `torch.use_deterministic_algorithms` so CUDA ops lacking a
+    deterministic backward kernel on certain PyTorch/CUDA builds (e.g. `AdaptiveAvgPool2d`
+    backward or `F.grid_sample`) warn instead of crashing while enforcing deterministic
+    cuDNN/cuBLAS/reduction kernels everywhere supported.
+    """
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+    if hasattr(torch.backends, "cuda") and hasattr(torch.backends.cuda, "matmul"):
+        torch.backends.cuda.matmul.allow_tf32 = False
+    if hasattr(torch.backends.cudnn, "allow_tf32"):
+        torch.backends.cudnn.allow_tf32 = False
+    torch.use_deterministic_algorithms(True, warn_only=warn_only)
+    return {
+        "seed": int(seed),
+        "cudnn_deterministic": bool(torch.backends.cudnn.deterministic),
+        "cudnn_benchmark": bool(torch.backends.cudnn.benchmark),
+        "deterministic_algorithms": bool(torch.are_deterministic_algorithms_enabled()),
+        "warn_only": bool(warn_only),
+        "cublas_workspace_config": os.environ.get("CUBLAS_WORKSPACE_CONFIG", ""),
+    }
+
+
+def _set_seeds(seed: int) -> None:
+    configure_deterministic_mode(seed, warn_only=True)
 
 
 def _zscore(logits: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
@@ -805,7 +835,7 @@ def run_pot_qat(
         raise ValueError(f"Unsupported qat_select_best_mode={qat_select_best_mode!r}; expected {VALID_SELECT_BEST_MODES}")
 
     emit = log or (lambda msg: print(msg, flush=True))
-    _set_seeds(seed)
+    det_info = configure_deterministic_mode(seed, warn_only=True)
     dev = device or str(xtr.device)
     gen = make_aug_generator(dev, seed)
     teacher_fp32 = copy.deepcopy(fused_fp32).to(dev).eval()
@@ -1018,6 +1048,7 @@ def run_pot_qat(
         "self_kd_T": float(self_kd_T),
         "kure_lambda": float(kure_lambda),
         "qat_select_best_mode": qat_select_best_mode,
+        "determinism": det_info,
         "history": history,
     }
     return unwrapped, info
