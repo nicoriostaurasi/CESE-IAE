@@ -756,7 +756,13 @@ def test_stage2_compressed_presets_pass_preflight():
     """All Stage-2-compressed presets pass static preflight and meet Plata/Bronce structural limits."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp_p = Path(tmp)
-        for preset in ("EXP-01-c2_64_c3_88", "EXP-01-c2_64_c3_92", "EXP-01-c2_64_c3_96"):
+        for preset in (
+            "EXP-01-c2_64_c3_88",
+            "EXP-01-c2_64_c3_92",
+            "EXP-01-c2_64_c3_96",
+            "EXP-01-c2_76_c3_84",
+            "EXP-01-c2_72_c3_88",
+        ):
             rc = colab_runner.RunConfig.for_spec(preset, run_name=preset, run_dir=tmp_p)
             rep = colab_runner.run_preflight(rc, work_dir=tmp_p / preset)
             assert rep["n_clip"] == 0

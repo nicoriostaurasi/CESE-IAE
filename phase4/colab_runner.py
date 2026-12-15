@@ -106,6 +106,16 @@ PRESETS: dict[str, dict[str, Any]] = {
         "projected_score": 0.0484,
         "note": "Stage-2 compressed (c2=64, c3=96, est_real ~73.10 KiB, 2.477M MACs)",
     },
+    "EXP-01-c2_76_c3_84": {
+        "cfg": lambda: _exp01_variant(84, c2=76),
+        "projected_score": 0.04825,
+        "note": "Balanced Stage-2/3 (c2=76, c3=84, est_real ~71.53 KiB, 2.656M MACs)",
+    },
+    "EXP-01-c2_72_c3_88": {
+        "cfg": lambda: _exp01_variant(88, c2=72),
+        "projected_score": 0.04815,
+        "note": "Balanced Stage-2/3 (c2=72, c3=88, est_real ~71.94 KiB, 2.592M MACs)",
+    },
     "EXP-02a": {
         "cfg": lambda: _spec_cfg("EXP-02a"),
         "projected_score": 0.0640,
