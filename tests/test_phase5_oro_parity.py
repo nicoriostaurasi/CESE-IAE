@@ -6,6 +6,7 @@ import ast
 import copy
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -24,7 +25,7 @@ for _p in (str(REFERENCIAS_DIR), str(REPO_ROOT)):
 
 import evaluar
 from phase2.models import build_model_from_cfg, export_onnx_safe, fuse_model
-from phase5 import colab_runner, diag_qat_transfer, quant_hardening
+from phase5 import colab_runner, diag_qat_transfer, promote_oro, quant_hardening
 
 
 def _make_fake_esp_ppq_json(path: Path, scales: dict[str, tuple[str, float, int, str]]) -> Path:
@@ -215,11 +216,14 @@ def test_phase5_colab_notebook_structure_and_defaults():
     nbformat.validate(nb)
 
     sec3 = sec5 = sec8b = sec11 = ""
+    by_id: dict[str, str] = {}
     for idx, cell in enumerate(nb.cells):
         if cell.cell_type == "code":
             assert not cell.outputs, f"Phase 5 template cell {idx} should have empty outputs"
             lines = [ln for ln in cell.source.splitlines() if not ln.lstrip().startswith(("!", "%"))]
             ast.parse("\n".join(lines), filename=f"phase5_nb_cell_{idx}")
+        if cell.get("id"):
+            by_id[cell["id"]] = cell.source
         if cell.get("id") == "sec-3-repo-code":
             sec3 = cell.source
         elif cell.get("id") == "sec-5-config-code":
@@ -263,6 +267,31 @@ def test_phase5_colab_notebook_structure_and_defaults():
     assert "RUN_P5_QAT_RECOVERY = True" in sec8b
     assert "run_p5_qat_recovery(" in sec8b
     assert "RUN_QAT_ABLATIONS = False" in sec11
+    assert "Fase 4" not in by_id.get("sec-7-static-header", "")
+    assert "Phase 4" not in by_id.get("sec-8-train-code", "")
+    for cid in ("sec-8-train-header", "sec-9-curves-header", "sec-9-curves-code"):
+        txt = by_id.get(cid, "")
+        assert "PoT-QAT v2" not in txt, f"Stale PoT-QAT v2 in {cid}"
+        assert "QAT-v2" not in txt, f"Stale QAT-v2 in {cid}"
+
+    sec14 = by_id.get("sec-13-summary", "")
+    for expected in (
+        "## 14. Run Summary & Next Steps",
+        "### Q&A",
+        "### Data Analysis Key Findings",
+        "### Insights or Next Steps",
+        "QAT-P5-REANCHOR",
+        "61.85%",
+    ):
+        assert expected in sec14, f"Missing {expected!r} in sec-13-summary"
+
+    emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+    for fpath in (
+        REPO_ROOT / "phase5" / "promote_oro.py",
+        REPO_ROOT / "phase5" / "colab_runner.py",
+        nb_path,
+    ):
+        assert not emoji_re.findall(fpath.read_text(encoding="utf-8")), f"Emoji found in {fpath}"
 
 
 def test_reanchor_dynamic_scale_attractor_exp06b(tmp_path):
@@ -480,3 +509,266 @@ def test_oro_recovery_promotion_guard(tmp_path):
     promoted_eval = json.loads((tmp_path / "exp06b_p5_long350.eval.json").read_text(encoding="utf-8"))
     assert promoted_eval["modelo"] == "exp06b_p5_long350.onnx"
     assert promoted_eval["acc_int8"] == pytest.approx(0.6150)
+
+
+def test_oro_recovery_cached_rerun_idempotent_message(tmp_path):
+    rc = colab_runner.RunConfig.for_spec(
+        "EXP-06b", run_name="exp06b_p5_long350", run_dir=tmp_path, epochs=350
+    )
+    exact_acc = 2776 / 4488  # 0.6185383244... -> rounds to 0.61854 in candidate row
+    summary_p = tmp_path / "exp06b_p5_long350_summary.json"
+    final_onnx = tmp_path / "exp06b_p5_long350.onnx"
+    final_espdl = tmp_path / "exp06b_p5_long350.espdl"
+    v_onnx = tmp_path / "reanchor.onnx"
+    v_espdl = tmp_path / "reanchor.espdl"
+    v_eval = tmp_path / "reanchor.eval.json"
+
+    final_onnx.write_bytes(b"promoted-onnx-bytes")
+    v_onnx.write_bytes(b"promoted-onnx-bytes")
+    final_espdl.write_bytes(b"espdl-bytes")
+    v_espdl.write_bytes(b"espdl-bytes")
+    v_eval.write_text(
+        json.dumps(
+            {
+                "modelo": "reanchor.onnx",
+                "acc_int8": exact_acc,
+                "acc_float": 0.5856,
+                "drop_fp32_int8_pp": -3.29,
+                "pesos_kib": 62.06,
+                "pico_activaciones_kib": 15.0,
+                "macs": 1928000,
+                "macs_m": 1.928,
+                "score": 0.04036,
+                "niveles": ["Oro"],
+                "compite": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary_p.write_text(
+        json.dumps(
+            {
+                "run_name": rc.run_name,
+                "exp_spec": "EXP-06b",
+                "winner": "recovery:QAT-P5-REANCHOR",
+                "fp32_best_ema_val": 0.6277,
+                "ptq0_val_int8": 0.6043,
+                "val_int8": exact_acc,
+                "qat_best_epoch": 19,
+                "qat_best_branch": "ema",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    row = {
+        "variant": "QAT-P5-REANCHOR",
+        "candidate_tag": "QAT-P5-REANCHOR_ep19_ema",
+        "best_epoch": 19,
+        "best_branch": "ema",
+        "cpu_int8_val": round(exact_acc, 5),
+        "oro_hardware_ok": True,
+        "oro_upgrade_gate_ok": True,
+        "espdl_kib": 62.06,
+        "peak_sram_kib": 15.0,
+        "macs_m": 1.928,
+        "input_scale": 0.015625,
+        "onnx_path": str(v_onnx),
+        "espdl_path": str(v_espdl),
+        "eval_json_path": str(v_eval),
+    }
+
+    ok_cached, reason_cached = colab_runner._promote_oro_recovery_winner(
+        rc, tmp_path, row, ptq0_floor=0.6043
+    )
+    assert ok_cached is True
+    assert "already promoted recovery:QAT-P5-REANCHOR" in reason_cached
+    assert "floor=60.43%" in reason_cached
+    assert "floor=61.85%" not in reason_cached
+
+    # Verify fresh promotion followed by immediate cached rerun preserves pre-recovery floor
+    d2 = tmp_path / "fresh_cycle"
+    d2.mkdir()
+    (d2 / "exp06b_p5_long350_summary.json").write_text(
+        json.dumps(
+            {
+                "run_name": rc.run_name,
+                "exp_spec": "EXP-06b",
+                "winner": "ptq0",
+                "ptq0_val_int8": 0.6043,
+                "val_int8": 0.6043,
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc2 = colab_runner.RunConfig.for_spec(
+        "EXP-06b", run_name="exp06b_p5_long350", run_dir=d2, epochs=350
+    )
+    ok_first, reason_first = colab_runner._promote_oro_recovery_winner(
+        rc2, d2, row, ptq0_floor=0.6043
+    )
+    assert ok_first is True
+    assert reason_first.startswith("promoted recovery:QAT-P5-REANCHOR")
+    assert "floor=60.43%" in reason_first
+
+    ok_second, reason_second = colab_runner._promote_oro_recovery_winner(
+        rc2, d2, row, ptq0_floor=0.6043
+    )
+    assert ok_second is True
+    assert reason_second.startswith("already promoted recovery:QAT-P5-REANCHOR")
+    assert "floor=60.43%" in reason_second
+
+
+def test_promote_oro_gates_dry_run_and_apply(tmp_path):
+    deliv = tmp_path / "entregables_finales"
+    deliv.mkdir()
+    bronce_onnx = deliv / "bronce.onnx"
+    plata_onnx = deliv / "plata.onnx"
+    oro_onnx = deliv / "oro.onnx"
+    bronce_onnx.write_bytes(b"bronce-onnx")
+    plata_onnx.write_bytes(b"plata-onnx")
+    oro_onnx.write_bytes(b"old-oro-onnx")
+    (deliv / "bronce.espdl").write_bytes(b"bronce-espdl")
+    (deliv / "plata.espdl").write_bytes(b"plata-espdl")
+    (deliv / "oro.espdl").write_bytes(b"old-oro-espdl")
+    (deliv / "bronce_official.json").write_text(
+        json.dumps({"modelo": "bronce.onnx", "acc_int8": 0.6357, "niveles": ["Bronce", "Plata"], "compite": True, "score": 0.06402}),
+        encoding="utf-8",
+    )
+    (deliv / "plata_official.json").write_text(
+        json.dumps({"modelo": "plata.onnx", "acc_int8": 0.6385, "niveles": ["Bronce", "Plata"], "compite": True, "score": 0.05346}),
+        encoding="utf-8",
+    )
+    (deliv / "oro_official.json").write_text(
+        json.dumps({"modelo": "oro.onnx", "acc_int8": 0.5880, "niveles": ["Oro"], "compite": False, "score": 0.03346}),
+        encoding="utf-8",
+    )
+
+    cand_onnx = tmp_path / "exp06b_p5_long350.onnx"
+    cand_onnx.write_bytes(b"new-oro-onnx-candidate")
+    cand_sha = colab_runner.file_sha256(cand_onnx)
+    cand_summary = tmp_path / "exp06b_p5_long350_summary.json"
+    cand_summary.write_text(
+        json.dumps(
+            {
+                "run_name": "exp06b_p5_long350",
+                "promoted_onnx_sha256": cand_sha,
+                "oro_upgrade_gate_ok": True,
+                "test_split_used": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def _make_runner(metrics_override: dict | None = None, espdl_bytes: bytes = b"new-oro-espdl"):
+        def _runner(onnx_p: Path, tmp_dir: Path):
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            esp = tmp_dir / "candidate.espdl"
+            esp.write_bytes(espdl_bytes)
+            esp.with_suffix(".info").write_text("layer info", encoding="utf-8")
+            _make_fake_esp_ppq_json(
+                esp.with_suffix(".json"),
+                {"Conv_0": ("Conv_0", 0.015625, 8, "ACTIVE")},
+            )
+            # Ensure input_scale helper detects input tensor entry
+            jdata = json.loads(esp.with_suffix(".json").read_text(encoding="utf-8"))
+            jdata["configs"]["Conv_0"]["input"] = {"bit_width": 8, "state": "ACTIVE", "hash": 9999}
+            jdata["values"]["9999"] = {"scale": 0.015625}
+            esp.with_suffix(".json").write_text(json.dumps(jdata), encoding="utf-8")
+
+            metrics = {
+                "modelo": onnx_p.name,
+                "parametros": 46584,
+                "macs": 1928000,
+                "pico_activaciones_bytes": 15360,
+                "pico_en": "Conv_0",
+                "pesos_bytes": 63552,
+                "acc_int8": 0.6140,
+                "acc_float": 0.5850,
+                "niveles": ["Oro"],
+                "nivel": "Oro",
+                "compite": False,
+                "score": 0.04036,
+            }
+            if metrics_override:
+                metrics.update(metrics_override)
+            return metrics, "mocked evaluar stdout", esp
+
+        return _runner
+
+    # Gate failure cases never overwrite oro.onnx even with apply=True
+    for idx, bad_metrics in enumerate(
+        [
+            {"acc_int8": 0.5880},
+            {"pesos_bytes": 65537},
+            {"pico_activaciones_bytes": 16385},
+            {"macs": 2_000_001},
+            {"niveles": []},
+        ]
+    ):
+        out_fail = tmp_path / f"fail_{idx}" / "oro_test_eval.json"
+        res_fail = promote_oro.audit_and_promote_oro(
+            cand_onnx,
+            summary_path=cand_summary,
+            output_json=out_fail,
+            deliverables_dir=deliv,
+            apply=True,
+            eval_runner=_make_runner(bad_metrics),
+        )
+        assert res_fail["gates_passed"] is False
+        assert res_fail["applied"] is False
+        assert oro_onnx.read_bytes() == b"old-oro-onnx"
+
+    # Dry-run writes audit JSON without modifying deliverables
+    out_dry = tmp_path / "dry" / "oro_test_eval.json"
+    res_dry = promote_oro.audit_and_promote_oro(
+        cand_onnx,
+        summary_path=cand_summary,
+        output_json=out_dry,
+        deliverables_dir=deliv,
+        apply=False,
+        eval_runner=_make_runner(),
+    )
+    assert res_dry["gates_passed"] is True
+    assert res_dry["applied"] is False
+    assert out_dry.is_file()
+    assert oro_onnx.read_bytes() == b"old-oro-onnx"
+
+    # Collision with plata.onnx refuses --apply
+    coll_onnx = tmp_path / "coll.onnx"
+    coll_onnx.write_bytes(b"plata-onnx")
+    res_coll = promote_oro.audit_and_promote_oro(
+        coll_onnx,
+        output_json=tmp_path / "coll" / "oro_test_eval.json",
+        deliverables_dir=deliv,
+        apply=True,
+        eval_runner=_make_runner(),
+    )
+    assert res_coll["distinct_ok"] is False
+    assert res_coll["applied"] is False
+    assert oro_onnx.read_bytes() == b"old-oro-onnx"
+
+    # Passing --apply copies oro.*, updates oro_official.json, and writes summary tables
+    out_apply = tmp_path / "apply" / "oro_test_eval.json"
+    res_ok = promote_oro.audit_and_promote_oro(
+        cand_onnx,
+        summary_path=cand_summary,
+        output_json=out_apply,
+        deliverables_dir=deliv,
+        apply=True,
+        eval_runner=_make_runner(),
+    )
+    assert res_ok["gates_passed"] is True
+    assert res_ok["distinct_ok"] is True
+    assert res_ok["applied"] is True
+    assert oro_onnx.read_bytes() == b"new-oro-onnx-candidate"
+    assert (deliv / "oro.espdl").read_bytes() == b"new-oro-espdl"
+    assert (deliv / "oro.info").read_text(encoding="utf-8") == "layer info"
+    assert (deliv / "oro.json").is_file()
+    oro_off = json.loads((deliv / "oro_official.json").read_text(encoding="utf-8"))
+    assert oro_off["modelo"] == "oro.onnx"
+    assert oro_off["acc_int8"] == pytest.approx(0.6140)
+    assert bronce_onnx.read_bytes() == b"bronce-onnx"
+    assert plata_onnx.read_bytes() == b"plata-onnx"
+    assert (out_apply.parent / "deliverables_summary.json").is_file()
+    assert (out_apply.parent / "deliverables_summary.md").is_file()

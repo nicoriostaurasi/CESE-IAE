@@ -1836,6 +1836,8 @@ def _promote_oro_recovery_winner(
     run_cfg: RunConfig,
     run_dir: Path,
     best_row: dict[str, Any],
+    *,
+    ptq0_floor: float | None = None,
 ) -> tuple[bool, str]:
     """Promotes recovery winner only if it strictly beats PTQ-0/existing winner and meets Oro caps."""
     name = run_cfg.run_name
@@ -1855,27 +1857,63 @@ def _promote_oro_recovery_winner(
         except (OSError, json.JSONDecodeError):
             prev_summary = {}
 
+    v_onnx = Path(best_row["onnx_path"])
+    v_espdl = Path(best_row["espdl_path"])
+    v_eval = Path(best_row["eval_json_path"])
+    ev: dict[str, Any] = {}
+    if v_eval.is_file():
+        ev = json.loads(v_eval.read_text(encoding="utf-8"))
+    cand_val = float(ev["acc_int8"]) if "acc_int8" in ev else float(best_row["cpu_int8_val"])
+
     prev_val = float(prev_summary.get("val_int8", -1.0)) if prev_summary.get("val_int8") is not None else -1.0
-    prev_ptq0 = float(prev_summary.get("ptq0_val_int8", -1.0)) if prev_summary.get("ptq0_val_int8") is not None else -1.0
-    ptq0_eval_p = run_dir / f"{name}_ptq0.eval.json"
-    if prev_ptq0 < 0.0 and ptq0_eval_p.is_file():
-        try:
-            prev_ptq0 = float(json.loads(ptq0_eval_p.read_text(encoding="utf-8")).get("acc_int8", -1.0))
-        except (OSError, json.JSONDecodeError, TypeError, ValueError):
-            pass
+    if prev_summary.get("ptq0_val_int8") is not None:
+        prev_ptq0 = float(prev_summary["ptq0_val_int8"])
+    elif ptq0_floor is not None:
+        prev_ptq0 = float(ptq0_floor)
+    else:
+        prev_ptq0 = -1.0
+        ptq0_eval_p = run_dir / f"{name}_ptq0.eval.json"
+        if ptq0_eval_p.is_file():
+            try:
+                prev_ptq0 = float(json.loads(ptq0_eval_p.read_text(encoding="utf-8")).get("acc_int8", -1.0))
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                pass
+
+    if prev_summary.get("recovery_floor_val_int8") is not None:
+        baseline_floor = float(prev_summary["recovery_floor_val_int8"])
+    elif prev_ptq0 >= 0.0:
+        baseline_floor = prev_ptq0
+    else:
+        baseline_floor = prev_val
+
+    winner_tag = f"recovery:{best_row['variant']}"
+    prev_winner = str(prev_summary.get("winner") or "")
+    final_onnx = run_dir / f"{name}.onnx"
+    same_candidate = (
+        prev_winner == winner_tag
+        and final_onnx.is_file()
+        and prev_summary.get("qat_best_epoch") == best_row.get("best_epoch")
+        and prev_summary.get("qat_best_branch") == best_row.get("best_branch")
+        and abs(cand_val - prev_val) <= 1e-4
+    ) or (
+        v_onnx.is_file()
+        and final_onnx.is_file()
+        and prev_winner == winner_tag
+        and file_sha256(v_onnx) == file_sha256(final_onnx)
+    )
+    if same_candidate:
+        return (
+            True,
+            f"already promoted {winner_tag} (val_int8={cand_val:.2%} > floor={baseline_floor:.2%})",
+        )
+
     floor_val = max(prev_val, prev_ptq0)
-    cand_val = float(best_row["cpu_int8_val"])
-    if cand_val <= floor_val:
+    if cand_val <= floor_val + 1e-9:
         return (
             False,
             f"kept existing floor ({floor_val:.2%}) >= {best_row['variant']} ({cand_val:.2%})",
         )
 
-    v_onnx = Path(best_row["onnx_path"])
-    v_espdl = Path(best_row["espdl_path"])
-    v_eval = Path(best_row["eval_json_path"])
-    ev = json.loads(v_eval.read_text(encoding="utf-8"))
-    final_onnx = run_dir / f"{name}.onnx"
     _atomic_copy_file(v_onnx, final_onnx)
     if v_espdl.is_file():
         _atomic_copy_file(v_espdl, run_dir / f"{name}.espdl")
@@ -1883,7 +1921,6 @@ def _promote_oro_recovery_winner(
         side = v_espdl.with_suffix(ext)
         if side.is_file():
             _atomic_copy_file(side, run_dir / f"{name}{ext}")
-    winner_tag = f"recovery:{best_row['variant']}"
     _write_promoted_eval_json(
         run_dir / f"{name}.eval.json",
         ev,
@@ -1901,6 +1938,9 @@ def _promote_oro_recovery_winner(
             "exp_spec": run_cfg.exp_spec,
             "winner": winner_tag,
             "final_onnx": str(final_onnx),
+            "promoted_onnx_sha256": file_sha256(final_onnx),
+            "recovery_floor_val_int8": baseline_floor if prev_winner.startswith("recovery:") else floor_val,
+            "recovery_candidate_tag": best_row.get("candidate_tag"),
             "qat_val_int8": ev["acc_int8"],
             "qat_epoch0_fakeq_val": best_row.get("epoch0_fakeq_val"),
             "qat_ep0_parity_delta_pp": best_row.get("ep0_parity_delta_pp"),
@@ -2183,7 +2223,9 @@ def run_p5_qat_recovery(
     promoted = False
     promotion_reason = "promote_if_better=False"
     if promote_if_better:
-        promoted, promotion_reason = _promote_oro_recovery_winner(run_cfg, run_dir, best_overall)
+        promoted, promotion_reason = _promote_oro_recovery_winner(
+            run_cfg, run_dir, best_overall, ptq0_floor=ptq0_int8
+        )
     emit(f"[{name}] Recovery summary: {promotion_reason}")
 
     out = {
