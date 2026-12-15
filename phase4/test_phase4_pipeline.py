@@ -585,6 +585,188 @@ def test_qat_determinism_flags_and_bit_identical_cpu_runs():
         assert torch.equal(sd1[k], sd2[k]), f"Non-deterministic tensor drift in {k}"
 
 
+def test_dual_ptq0_selects_main_over_overannealed_checkpoint(tmp_path, monkeypatch):
+    """When anneal improves FP32 slightly but collapses PTQ-0 vs main, dual PTQ-0 selects main."""
+    cfg = _basic_res_cfg()
+    name = "dual_ptq0"
+    torch.manual_seed(0)
+    m_main = build_model_from_cfg(cfg)
+    m_anneal = build_model_from_cfg(cfg)
+    with torch.no_grad():
+        m_anneal.load_state_dict(m_main.state_dict())
+        m_main.fc.bias.fill_(0.0)
+        m_anneal.fc.bias.fill_(0.75)
+
+    main_ema_p = tmp_path / f"{name}.best_main_ema_fp32.pth"
+    anneal_ema_p = tmp_path / f"{name}.best_anneal_ema_fp32.pth"
+    best_ema_p = tmp_path / f"{name}.best_ema_fp32.pth"
+    best_p = tmp_path / "best_fp32.pth"
+    torch.save(
+        {
+            "cfg": cfg,
+            "state_dict": m_main.state_dict(),
+            "best_ema_acc": 0.6430,
+            "best_epoch": 337,
+            "selected_fp32_stage": "main",
+        },
+        main_ema_p,
+    )
+    torch.save(
+        {
+            "cfg": cfg,
+            "state_dict": m_anneal.state_dict(),
+            "best_ema_acc": 0.6451,
+            "best_epoch": 350,
+            "selected_fp32_stage": "anneal",
+        },
+        anneal_ema_p,
+    )
+    # Initial best_ema_fp32 mimics trainer choosing anneal on raw FP32 (+0.21 pp over main).
+    for p in (best_ema_p, best_p):
+        torch.save(
+            {
+                "cfg": cfg,
+                "state_dict": m_anneal.state_dict(),
+                "best_ema_acc": 0.6451,
+                "best_epoch": 350,
+                "selected_fp32_stage": "anneal",
+            },
+            p,
+        )
+
+    xtr, ytr = _synth(16, seed=1)
+    xcal, _ = _synth(16, seed=2)
+    xva, yva = _synth(16, seed=3)
+    monkeypatch.setattr(
+        colab_runner,
+        "load_gpu_splits",
+        lambda dev: {"xtr": xtr, "ytr": ytr, "xcal": xcal, "xva_eval": xva, "yva_eval": yva},
+    )
+    monkeypatch.setattr(
+        colab_runner,
+        "train_recipe_v2",
+        lambda **_kw: {
+            "best_pth": best_p,
+            "best_ema_pth": best_ema_p,
+            "best_main_ema_pth": main_ema_p,
+            "best_anneal_ema_pth": anneal_ema_p,
+            "best_val_fp32": 0.6451,
+            "best_epoch": 350,
+            "selected_fp32_stage": "anneal",
+            "best_main_acc": 0.6430,
+            "best_main_epoch": 337,
+            "best_anneal_acc": 0.6451,
+            "best_anneal_epoch": 350,
+            "fp32_fingerprint": "fp_dummy",
+            "early_stopped": False,
+            "stop_epoch": None,
+            "anneal_start_epoch": 341,
+            "history": [],
+        },
+    )
+
+    eval_stems: list[str] = []
+
+    def fake_eval(onnx_path, json_out, *, espdl_path=None, device="cpu", n_val=None, **_kw):
+        stem = Path(onnx_path).stem
+        eval_stems.append(stem)
+        if stem.endswith("_ptq0_main"):
+            acc_i, acc_f = 0.6300, 0.6430
+        elif stem.endswith("_ptq0_anneal"):
+            acc_i, acc_f = 0.5394, 0.6451
+        else:
+            acc_i, acc_f = 0.6480, 0.6410
+        if espdl_path is not None:
+            ep = Path(espdl_path)
+            ep.write_bytes(f"espdl-{stem}".encode())
+            ep.with_suffix(".json").write_text(
+                json.dumps({"inputs": {"x": {"scale": 0.015625}}}), encoding="utf-8"
+            )
+        payload = {
+            "modelo": Path(onnx_path).name,
+            "acc_int8": acc_i,
+            "acc_float": acc_f,
+            "drop_fp32_int8_pp": round((acc_f - acc_i) * 100.0, 3),
+            "pesos_kib": 70.87,
+            "pico_activaciones_kib": 20.0,
+            "macs": 2447000,
+            "macs_m": 2.447,
+            "score": 0.0471,
+            "niveles": ["Bronce", "Plata"],
+            "compite": True,
+            "clears_bronce_buf": True,
+        }
+        Path(json_out).write_text(json.dumps(payload), encoding="utf-8")
+        return payload
+
+    seen_qat_fc_bias_means: list[float] = []
+    real_qat = quant_hardening.run_pot_qat
+
+    def spy_qat(fused_fp32, *args, **kwargs):
+        seen_qat_fc_bias_means.append(float(fused_fp32.fc.bias.detach().mean().item()))
+        return real_qat(fused_fp32, *args, **kwargs)
+
+    monkeypatch.setattr(colab_runner, "run_eval_val_subprocess", fake_eval)
+    monkeypatch.setattr(colab_runner, "run_pot_qat", spy_qat)
+
+    rc = colab_runner.RunConfig.for_spec(
+        "custom",
+        run_name=name,
+        run_dir=tmp_path,
+        custom_cfg=cfg,
+        epochs=2,
+        anneal_epochs=1,
+        prefer_annealed_checkpoint=False,
+        bs=16,
+        warmup_epochs=0,
+        qat_epochs=1,
+        use_teacher=False,
+        early_stop=False,
+        allow_short=True,
+        device="cpu",
+    )
+    res = colab_runner.run_pipeline(rc, log=lambda _m: None)
+    s = res["summary"]
+    assert eval_stems == [f"{name}_ptq0_main", f"{name}_ptq0_anneal", f"{name}_qat"]
+    assert s["fp32_selection_criterion"] == "max_ptq0_int8"
+    assert s["selected_fp32_stage"] == "main"
+    assert math.isclose(s["fp32_best_ema_val"], 0.6430, rel_tol=1e-6, abs_tol=1e-6)
+    assert s["fp32_best_epoch"] == 337
+    assert math.isclose(s["ptq0_main_val_int8"], 0.6300, rel_tol=1e-6, abs_tol=1e-6)
+    assert math.isclose(s["ptq0_anneal_val_int8"], 0.5394, rel_tol=1e-6, abs_tol=1e-6)
+    assert math.isclose(s["ptq0_val_int8"], 0.6300, rel_tol=1e-6, abs_tol=1e-6)
+    assert math.isclose(s["val_int8"], 0.6480, rel_tol=1e-6, abs_tol=1e-6)
+    assert math.isclose(
+        s["end_to_end_quant_drop_pp"], round((0.6430 - 0.6480) * 100.0, 3), rel_tol=1e-6, abs_tol=1e-6
+    )
+    # Verify QAT received `main` (fc.bias=0.0) rather than `anneal` (fc.bias=0.75).
+    assert len(seen_qat_fc_bias_means) == 1 and abs(seen_qat_fc_bias_means[0]) < 1e-6
+    # Verify resume cache hits cleanly with synced {name}.best_ema_fp32.pth!
+    assert colab_runner.can_skip_completed(rc, tmp_path / f"{name}_summary.json", tmp_path / f"{name}.onnx") is True
+
+    eval_stems.clear()
+    seen_qat_fc_bias_means.clear()
+    res2 = colab_runner.run_pipeline(rc, log=lambda _m: None)
+    assert eval_stems == []
+    assert seen_qat_fc_bias_means == []
+    assert res2["summary"]["selected_fp32_stage"] == "main"
+
+
+def test_stage2_compressed_presets_pass_preflight():
+    """All Stage-2-compressed presets pass static preflight and meet Plata/Bronce structural limits."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_p = Path(tmp)
+        for preset in ("EXP-01-c2_64_c3_88", "EXP-01-c2_64_c3_92", "EXP-01-c2_64_c3_96"):
+            rc = colab_runner.RunConfig.for_spec(preset, run_name=preset, run_dir=tmp_p)
+            rep = colab_runner.run_preflight(rc, work_dir=tmp_p / preset)
+            assert rep["n_clip"] == 0
+            assert rep["n_bn"] == 0
+            assert rep["peak_ram_kib"] <= 24.0
+            assert rep["rapido_returncode"] == 0
+            assert "Bronce" in rep["tiers_structural"]
+            assert "Plata" in rep["tiers_structural"]
+
+
 class _MiniMonkeyPatch:
     def __init__(self) -> None:
         self._undo: list[tuple[Any, str, Any]] = []
@@ -626,10 +808,20 @@ def _run_standalone() -> int:
         finally:
             mp.undo()
 
+    def _fn_dual():
+        mp = _MiniMonkeyPatch()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                test_dual_ptq0_selects_main_over_overannealed_checkpoint(Path(tmp), mp)
+        finally:
+            mp.undo()
+
     cases.append(("test_unwrap_pot_qat_exact_equivalence_and_stage2_ep0_floor", _fn_unwrap))
     cases.append(("test_fp32_fingerprint_stable_vs_db14855_and_post_fingerprint_updates", _fn_fp))
     cases.append(("test_promotion_syncs_stale_eval_json_and_records_end_to_end_drop", _fn_promo))
     cases.append(("test_qat_determinism_flags_and_bit_identical_cpu_runs", test_qat_determinism_flags_and_bit_identical_cpu_runs))
+    cases.append(("test_dual_ptq0_selects_main_over_overannealed_checkpoint", _fn_dual))
+    cases.append(("test_stage2_compressed_presets_pass_preflight", test_stage2_compressed_presets_pass_preflight))
 
     for name, fn in cases:
         try:

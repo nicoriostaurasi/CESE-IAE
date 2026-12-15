@@ -62,8 +62,10 @@ MIN_LONG_EPOCHS = 250
 COMPETITION_VAL_GATE = 0.640
 
 
-def _exp01_variant(c3: int) -> dict[str, Any]:
+def _exp01_variant(c3: int, c2: int | None = None) -> dict[str, Any]:
     cfg = copy.deepcopy(EXPERIMENT_SPECS["EXP-01"]["cfg"])
+    if c2 is not None:
+        cfg["stages"][1][1] = int(c2)
     cfg["stages"][2][1] = int(c3)
     return cfg
 
@@ -88,6 +90,21 @@ PRESETS: dict[str, dict[str, Any]] = {
         "cfg": lambda: _exp01_variant(80),
         "projected_score": 0.0483,
         "note": "c3=80 (~71 KiB): lowest score, highest accuracy risk",
+    },
+    "EXP-01-c2_64_c3_88": {
+        "cfg": lambda: _exp01_variant(88, c2=64),
+        "projected_score": 0.0458,
+        "note": "Stage-2 compressed (c2=64, c3=88, est_real ~68.71 KiB, 2.419M MACs)",
+    },
+    "EXP-01-c2_64_c3_92": {
+        "cfg": lambda: _exp01_variant(92, c2=64),
+        "projected_score": 0.0471,
+        "note": "Stage-2 compressed (c2=64, c3=92, est_real ~70.87 KiB, 2.447M MACs)",
+    },
+    "EXP-01-c2_64_c3_96": {
+        "cfg": lambda: _exp01_variant(96, c2=64),
+        "projected_score": 0.0484,
+        "note": "Stage-2 compressed (c2=64, c3=96, est_real ~73.10 KiB, 2.477M MACs)",
     },
     "EXP-02a": {
         "cfg": lambda: _spec_cfg("EXP-02a"),
@@ -316,6 +333,19 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _ckpt_state_dict_sha256(path: Path) -> str:
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    sd = payload["state_dict"] if isinstance(payload, dict) and "state_dict" in payload else payload
+    h = hashlib.sha256()
+    for k in sorted(sd.keys()):
+        h.update(k.encode("utf-8"))
+        t = sd[k].detach().cpu().contiguous()
+        h.update(str(t.dtype).encode("utf-8"))
+        h.update(repr(tuple(t.shape)).encode("utf-8"))
+        h.update(t.numpy().tobytes())
+    return h.hexdigest()
+
+
 def _artifact_matches_post(json_path: Path, post_fp: str) -> bool:
     if not json_path.is_file():
         return False
@@ -519,6 +549,50 @@ def write_metrics_csv(path: Path, fp32_history: list[dict[str, Any]], qat_histor
     tmp.replace(path)
 
 
+def _fuse_and_cle(ckpt_path: Path, run_cle: bool) -> tuple[torch.nn.Module, float, int, float]:
+    raw_m, _ = load_student_checkpoint(ckpt_path)
+    fused_m, fuse_diff = fuse_model(raw_m, verify=True, tol=1e-5)
+    if any(isinstance(m, torch.nn.BatchNorm2d) for m in fused_m.modules()):
+        raise AssertionError("Fused model still contains BatchNorm2d modules")
+    if run_cle:
+        cle_m, cle_pairs, cle_diff = apply_cle_auto(fused_m, tol=1e-5)
+    else:
+        cle_m, cle_pairs, cle_diff = fused_m, 0, 0.0
+    return cle_m, float(fuse_diff), int(cle_pairs), float(cle_diff)
+
+
+def _eval_ptq0_candidate(
+    cle_mod: torch.nn.Module,
+    onnx_p: Path,
+    json_p: Path,
+    espdl_p: Path,
+    *,
+    rc: RunConfig,
+    post_fp: str,
+    meta: dict[str, Any],
+    emit: Callable[[str], None],
+    tag: str,
+) -> dict[str, Any]:
+    reuse = (
+        rc.resume
+        and (not rc.force_rerun_post)
+        and onnx_p.is_file()
+        and espdl_p.is_file()
+        and _artifact_matches_post(json_p, post_fp)
+    )
+    if reuse:
+        ev = json.loads(json_p.read_text(encoding="utf-8"))
+        _assert_clean_graph(onnx_p)
+        emit(f"[{tag}] Reusing cached PTQ-0 artifacts matching post_fp={post_fp[:10]}")
+        return ev
+    export_onnx_safe(cle_mod, onnx_p)
+    _assert_clean_graph(onnx_p)
+    ev = run_eval_val_subprocess(onnx_p, json_p, espdl_path=espdl_p, device="cpu", n_val=rc.eval_n_val)
+    ev.update(meta)
+    atomic_write_text(json_p, json.dumps(ev, indent=2))
+    return ev
+
+
 def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> dict[str, Any]:
     emit = log or (lambda msg: print(msg, flush=True))
     rc.validate()
@@ -620,52 +694,165 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
     )
 
     ckpt_path = run_dir / f"{name}.checkpoint.pth"
-    fp32_sha256 = file_sha256(tr["best_ema_pth"])
-    post_fp = rc.post_fingerprint(fp32_sha256, pipeline_version=PIPELINE_VERSION, git_sha=cur_sha)
-    post_meta = {
-        "pipeline_version": PIPELINE_VERSION,
-        "git_sha": cur_sha,
-        "fp32_fingerprint": fp32_fp,
-        "post_fingerprint": post_fp,
-        "source_fp32_sha256": fp32_sha256,
-        "source_fp32_best_epoch": int(tr["best_epoch"]),
-        "source_fp32_epochs": int(rc.epochs),
-        "selected_fp32_stage": str(tr.get("selected_fp32_stage", "main")),
-    }
+    base_fp32_p = Path(tr["best_ema_pth"])
+    base_fp32_sha = file_sha256(base_fp32_p)
+    main_ema_p = Path(tr["best_main_ema_pth"]) if tr.get("best_main_ema_pth") else (run_dir / f"{name}.best_main_ema_fp32.pth")
+    anneal_ema_p = Path(tr["best_anneal_ema_pth"]) if tr.get("best_anneal_ema_pth") else (run_dir / f"{name}.best_anneal_ema_fp32.pth")
+    dual_ptq0 = False
+    if (not rc.prefer_annealed_checkpoint) and main_ema_p.is_file() and anneal_ema_p.is_file():
+        base_sd_sha = _ckpt_state_dict_sha256(base_fp32_p)
+        dual_ptq0 = base_sd_sha in (_ckpt_state_dict_sha256(main_ema_p), _ckpt_state_dict_sha256(anneal_ema_p))
 
-    # --- exact fusion + full-chain CLE ---
-    raw_m, _ = load_student_checkpoint(tr["best_ema_pth"])
-    fused_m, fuse_diff = fuse_model(raw_m, verify=True, tol=1e-5)
-    if any(isinstance(m, torch.nn.BatchNorm2d) for m in fused_m.modules()):
-        raise AssertionError("Fused model still contains BatchNorm2d modules")
-    if rc.run_cle:
-        cle_m, cle_pairs, cle_diff = apply_cle_auto(fused_m, tol=1e-5)
-    else:
-        cle_m, cle_pairs, cle_diff = fused_m, 0, 0.0
-    emit(f"[{name}] fuse_diff={fuse_diff:.2e} | cle_pairs={cle_pairs} | cle_diff={cle_diff:.2e}")
-
-    # --- PTQ-0 floor ---
     ptq0_onnx = run_dir / f"{name}_ptq0.onnx"
     ptq0_json = run_dir / f"{name}_ptq0.eval.json"
     ptq0_espdl = run_dir / f"{name}_ptq0.espdl"
-    reuse_ptq0 = (
-        rc.resume
-        and (not rc.force_rerun_post)
-        and ptq0_onnx.is_file()
-        and ptq0_espdl.is_file()
-        and _artifact_matches_post(ptq0_json, post_fp)
-    )
-    if reuse_ptq0:
-        ev_ptq0 = json.loads(ptq0_json.read_text(encoding="utf-8"))
-        _assert_clean_graph(ptq0_onnx)
-        emit(f"[{name}] Reusing cached PTQ-0 artifacts matching post_fp={post_fp[:10]}")
+    ptq0_main_val_int8: float | None = None
+    ptq0_anneal_val_int8: float | None = None
+
+    if dual_ptq0:
+        cand_specs = [("main", main_ema_p), ("anneal", anneal_ema_p)]
+        cand_results: dict[str, dict[str, Any]] = {}
+        for st_name, st_path in cand_specs:
+            st_meta = torch.load(st_path, map_location="cpu", weights_only=True)
+            st_val = float(
+                st_meta.get(
+                    "best_ema_acc",
+                    tr.get(f"best_{st_name}_acc") or tr["best_val_fp32"],
+                )
+            )
+            st_ep = int(
+                st_meta.get(
+                    "best_epoch",
+                    tr.get(f"best_{st_name}_epoch") or tr["best_epoch"],
+                )
+            )
+            st_sha = file_sha256(st_path)
+            st_post_fp = rc.post_fingerprint(st_sha, pipeline_version=PIPELINE_VERSION, git_sha=cur_sha)
+            st_post_meta = {
+                "pipeline_version": PIPELINE_VERSION,
+                "git_sha": cur_sha,
+                "fp32_fingerprint": fp32_fp,
+                "post_fingerprint": st_post_fp,
+                "source_fp32_sha256": st_sha,
+                "source_fp32_best_epoch": st_ep,
+                "source_fp32_epochs": int(rc.epochs),
+                "selected_fp32_stage": st_name,
+            }
+            cle_cand, f_diff, c_pairs, c_diff = _fuse_and_cle(st_path, rc.run_cle)
+            c_onnx = run_dir / f"{name}_ptq0_{st_name}.onnx"
+            c_json = run_dir / f"{name}_ptq0_{st_name}.eval.json"
+            c_espdl = run_dir / f"{name}_ptq0_{st_name}.espdl"
+            ev_cand = _eval_ptq0_candidate(
+                cle_cand,
+                c_onnx,
+                c_json,
+                c_espdl,
+                rc=rc,
+                post_fp=st_post_fp,
+                meta=st_post_meta,
+                emit=emit,
+                tag=f"{name}:{st_name}",
+            )
+            cand_results[st_name] = {
+                "path": st_path,
+                "sha": st_sha,
+                "val": st_val,
+                "epoch": st_ep,
+                "post_fp": st_post_fp,
+                "post_meta": st_post_meta,
+                "cle_m": cle_cand,
+                "fuse_diff": f_diff,
+                "cle_pairs": c_pairs,
+                "cle_diff": c_diff,
+                "ev": ev_cand,
+                "onnx": c_onnx,
+                "espdl": c_espdl,
+            }
+            emit(
+                f"[{name}] PTQ-0 ({st_name}@ep{st_ep}, fp32={st_val:.2%}) CPU val "
+                f"int8={ev_cand['acc_int8']:.2%} fp32_onnx={ev_cand.get('acc_float', float('nan')):.2%}"
+            )
+
+        ev_main = cand_results["main"]["ev"]
+        ev_anneal = cand_results["anneal"]["ev"]
+        ptq0_main_val_int8 = float(ev_main["acc_int8"])
+        ptq0_anneal_val_int8 = float(ev_anneal["acc_int8"])
+        chosen_stage = (
+            "main"
+            if (ptq0_main_val_int8, cand_results["main"]["val"])
+            >= (ptq0_anneal_val_int8, cand_results["anneal"]["val"])
+            else "anneal"
+        )
+        win = cand_results[chosen_stage]
+        fp32_selection_criterion = "max_ptq0_int8"
+        selected_fp32_stage = chosen_stage
+        selected_fp32_val = float(win["val"])
+        selected_fp32_epoch = int(win["epoch"])
+        fp32_sha256 = win["sha"]
+        post_fp = win["post_fp"]
+        post_meta = win["post_meta"]
+        cle_m = win["cle_m"]
+        fuse_diff = win["fuse_diff"]
+        cle_pairs = win["cle_pairs"]
+        cle_diff = win["cle_diff"]
+        ev_ptq0 = dict(win["ev"])
+
+        if win["sha"] != base_fp32_sha:
+            _atomic_copy_file(win["path"], base_fp32_p)
+            best_fp32_p = Path(tr["best_pth"])
+            if best_fp32_p.is_file() and best_fp32_p != base_fp32_p:
+                _atomic_copy_file(win["path"], best_fp32_p)
+
+        _atomic_copy_file(win["onnx"], ptq0_onnx)
+        if win["espdl"].is_file():
+            _atomic_copy_file(win["espdl"], ptq0_espdl)
+        for ext in (".json", ".info"):
+            side = win["espdl"].with_suffix(ext)
+            if side.is_file():
+                _atomic_copy_file(side, ptq0_espdl.with_suffix(ext))
+        _write_promoted_eval_json(
+            ptq0_json,
+            ev_ptq0,
+            final_onnx_name=ptq0_onnx.name,
+            winner=f"ptq0_{chosen_stage}",
+        )
+        emit(
+            f"[{name}] Dual PTQ-0 selected stage={chosen_stage}@ep{selected_fp32_epoch} "
+            f"(main={ptq0_main_val_int8:.2%} vs anneal={ptq0_anneal_val_int8:.2%})"
+        )
     else:
-        export_onnx_safe(cle_m, ptq0_onnx)
-        _assert_clean_graph(ptq0_onnx)
-        ev_ptq0 = run_eval_val_subprocess(ptq0_onnx, ptq0_json, espdl_path=ptq0_espdl, device="cpu", n_val=rc.eval_n_val)
-        ev_ptq0.update(post_meta)
-        atomic_write_text(ptq0_json, json.dumps(ev_ptq0, indent=2))
-    emit(f"[{name}] PTQ-0 CPU val int8={ev_ptq0['acc_int8']:.2%} fp32={ev_ptq0.get('acc_float', float('nan')):.2%}")
+        fp32_selection_criterion = (
+            "prefer_annealed_checkpoint" if rc.prefer_annealed_checkpoint else "single_checkpoint"
+        )
+        selected_fp32_stage = str(tr.get("selected_fp32_stage", "main"))
+        selected_fp32_val = float(tr["best_val_fp32"])
+        selected_fp32_epoch = int(tr["best_epoch"])
+        fp32_sha256 = base_fp32_sha
+        post_fp = rc.post_fingerprint(fp32_sha256, pipeline_version=PIPELINE_VERSION, git_sha=cur_sha)
+        post_meta = {
+            "pipeline_version": PIPELINE_VERSION,
+            "git_sha": cur_sha,
+            "fp32_fingerprint": fp32_fp,
+            "post_fingerprint": post_fp,
+            "source_fp32_sha256": fp32_sha256,
+            "source_fp32_best_epoch": selected_fp32_epoch,
+            "source_fp32_epochs": int(rc.epochs),
+            "selected_fp32_stage": selected_fp32_stage,
+        }
+        cle_m, fuse_diff, cle_pairs, cle_diff = _fuse_and_cle(base_fp32_p, rc.run_cle)
+        emit(f"[{name}] fuse_diff={fuse_diff:.2e} | cle_pairs={cle_pairs} | cle_diff={cle_diff:.2e}")
+        ev_ptq0 = _eval_ptq0_candidate(
+            cle_m,
+            ptq0_onnx,
+            ptq0_json,
+            ptq0_espdl,
+            rc=rc,
+            post_fp=post_fp,
+            meta=post_meta,
+            emit=emit,
+            tag=name,
+        )
+        emit(f"[{name}] PTQ-0 CPU val int8={ev_ptq0['acc_int8']:.2%} fp32={ev_ptq0.get('acc_float', float('nan')):.2%}")
 
     # --- PoT-QAT v2 ---
     ev_qat: dict[str, Any] | None = None
@@ -771,8 +958,9 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "fp32_origin": fp32_origin,
         "winner": winner,
         "final_onnx": str(final_onnx),
-        "fp32_best_ema_val": tr["best_val_fp32"],
-        "fp32_best_epoch": tr["best_epoch"],
+        "fp32_selection_criterion": fp32_selection_criterion,
+        "fp32_best_ema_val": selected_fp32_val,
+        "fp32_best_epoch": selected_fp32_epoch,
         "best_main_acc": tr.get("best_main_acc"),
         "best_main_epoch": tr.get("best_main_epoch"),
         "best_anneal_acc": tr.get("best_anneal_acc"),
@@ -780,6 +968,8 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "early_stopped": tr["early_stopped"],
         "stop_epoch": tr["stop_epoch"],
         "anneal_start_epoch": tr["anneal_start_epoch"],
+        "ptq0_main_val_int8": ptq0_main_val_int8,
+        "ptq0_anneal_val_int8": ptq0_anneal_val_int8,
         "ptq0_val_int8": ev_ptq0["acc_int8"],
         "qat_val_int8": ev_qat["acc_int8"] if ev_qat else None,
         "qat_epoch0_fakeq_val": qat_info.get("epoch0_val_acc"),
@@ -798,7 +988,7 @@ def run_pipeline(rc: RunConfig, *, log: Callable[[str], None] | None = None) -> 
         "val_int8": src_ev["acc_int8"],
         "val_fp32": src_ev.get("acc_float"),
         "quant_drop_pp": src_ev.get("drop_fp32_int8_pp"),
-        "end_to_end_quant_drop_pp": round((float(tr["best_val_fp32"]) - float(src_ev["acc_int8"])) * 100.0, 3),
+        "end_to_end_quant_drop_pp": round((selected_fp32_val - float(src_ev["acc_int8"])) * 100.0, 3),
         "espdl_kib": src_ev.get("pesos_kib"),
         "peak_sram_kib": src_ev.get("pico_activaciones_kib"),
         "macs": src_ev.get("macs"),

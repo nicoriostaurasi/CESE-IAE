@@ -208,7 +208,7 @@ def test_two_tier_fingerprints_and_force_rerun_post(tmp_path, monkeypatch):
     monkeypatch.setattr(colab_runner, "train_recipe_v2", spy_train)
     res1 = colab_runner.run_pipeline(base, log=lambda m: None)
     assert fp32_calls == 1
-    assert len(eval_calls) == 2
+    assert len(eval_calls) == 3
 
     summary_p = tmp_path / "r_summary.json"
     onnx_p = tmp_path / "r.onnx"
@@ -238,7 +238,7 @@ def test_two_tier_fingerprints_and_force_rerun_post(tmp_path, monkeypatch):
     assert colab_runner.can_skip_completed(changed, summary_p, onnx_p, reanudar="auto") is False
     res2 = colab_runner.run_pipeline(changed, log=lambda m: None)
     assert fp32_calls == 1
-    assert len(eval_calls) == 2
+    assert len(eval_calls) == 3
     assert res2["summary"]["post_fingerprint"] != res1["summary"]["post_fingerprint"]
 
     # force_rerun_post=True forces PTQ-0 + QAT regeneration even with identical config
@@ -264,7 +264,7 @@ def test_two_tier_fingerprints_and_force_rerun_post(tmp_path, monkeypatch):
     )
     colab_runner.run_pipeline(forced, log=lambda m: None)
     assert fp32_calls == 1
-    assert len(eval_calls) == 2
+    assert len(eval_calls) == 3
 
 
 # ---------------------------------------------------------------------------
@@ -545,7 +545,7 @@ def test_phase4_notebook_structure_ast_and_section11():
     for flag in (
         'QAT_CALIB_MODE = "esp_ppq"',
         "QAT_FREEZE_ACT_SCALES = True",
-        "QAT_LR = 3e-5",
+        "QAT_LR = 5e-5",
         "QAT_SELF_KD_ALPHA = 0.80",
         "KURE_LAMBDA = 0.0",
         "FORCE_RERUN_POST = False",

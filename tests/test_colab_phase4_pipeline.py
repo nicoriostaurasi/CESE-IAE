@@ -679,9 +679,9 @@ def test_colab_runner_invalidates_stale_artifacts_and_tracks_qat_stage(tmp_path,
         device="cpu",
     )
 
-    # 1. Fresh run: builds PTQ-0 + QAT, transitions checkpoint stage qat -> done
+    # 1. Fresh run: builds PTQ-0 (main + anneal) + QAT, transitions checkpoint stage qat -> done
     res1 = colab_runner.run_pipeline(rc, log=lambda m: None)
-    assert len(eval_calls) == 2
+    assert len(eval_calls) == 3
     assert stages_during_qat == ["qat"]
     assert torch.load(tmp_path / "r.checkpoint.pth", map_location="cpu", weights_only=True)["stage"] == "done"
     sha1 = res1["summary"]["source_fp32_sha256"]
