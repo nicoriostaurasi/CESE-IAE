@@ -24,7 +24,7 @@ for _p in (str(REFERENCIAS_DIR), str(REPO_ROOT)):
 
 import evaluar
 from phase2.models import build_model_from_cfg, export_onnx_safe, fuse_model
-from phase4 import colab_runner, diag_qat_transfer, quant_hardening
+from phase5 import colab_runner, diag_qat_transfer, quant_hardening
 
 
 def _make_fake_esp_ppq_json(path: Path, scales: dict[str, tuple[str, float, int, str]]) -> Path:
@@ -256,15 +256,19 @@ def test_phase5_colab_notebook_structure_and_defaults():
         "QAT_ACT_OVERFLOW_LAMBDA = 0.0",
     ):
         assert expected in sec5, f"Missing {expected!r} in Section 5"
+    assert "from phase5 import colab_runner" in sec5
+    assert "from phase5 import colab_runner" in sec8b
+    assert "from phase5 import diag_qat_transfer" in sec11
+    assert "from phase4 import colab_runner" not in nb_path.read_text(encoding="utf-8")
     assert "RUN_P5_QAT_RECOVERY = True" in sec8b
     assert "run_p5_qat_recovery(" in sec8b
     assert "RUN_QAT_ABLATIONS = False" in sec11
 
 
 def test_reanchor_dynamic_scale_attractor_exp06b(tmp_path):
-    # Ensure zero hardcoded EXP-06b tensor names in production phase4 modules
+    # Ensure zero hardcoded EXP-06b tensor names in production phase5 modules
     for mod_name in ("colab_runner.py", "quant_hardening.py"):
-        src = (REPO_ROOT / "phase4" / mod_name).read_text(encoding="utf-8")
+        src = (REPO_ROOT / "phase5" / mod_name).read_text(encoding="utf-8")
         assert "features.5/dw" not in src
         assert "GlobalAveragePool_output_0" not in src
 
