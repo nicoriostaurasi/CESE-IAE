@@ -28,3 +28,4 @@ salidas/
 !.env.example
 **/.DS_Store
 /runs
+/.vscode/settings.json
