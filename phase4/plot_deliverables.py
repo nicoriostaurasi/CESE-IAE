@@ -31,7 +31,7 @@ from phase4.quant_hardening import quiet_esp_ppq_io
 
 DELIVERABLE_SPECS: tuple[tuple[str, str], ...] = (
     ("bronce", "Bronce Deliverable (EXP-02a)"),
-    ("plata", "Plata Deliverable (EXP-01, Comp. Best)"),
+    ("plata", "Plata Deliverable (EXP-01-c3_96, Comp. Best)"),
     ("oro", "Oro Deliverable (EXP-06a)"),
 )
 
@@ -460,16 +460,28 @@ def plot_incremental_pareto(
             (26, -12),
         ),
         (
-            f"Final plata.onnx (EXP-01)\n({pl['acc_int8']*100:.2f}%, {pl['score']:.5f})",
+            "Phase 2 plata.onnx (EXP-01)\n(63.60% test, 0.05921)",
+            89.92,
+            2.975,
+            63.60,
+            0.05921,
+            "#64748b",
+            "s",
+            85,
+            (28, -42),
+            (28, -42),
+        ),
+        (
+            f"Final plata.onnx (Ph.4 c3_96)\n({pl['acc_int8']*100:.2f}% test, {pl['score']:.5f})",
             pl["pesos_bytes"] / 1024.0,
             pl["macs"] / 1e6,
             pl["acc_int8"] * 100.0,
             pl["score"],
             MODEL_COLORS["plata"],
             "*",
-            235,
-            (4, -56),
-            (2, -54),
+            245,
+            (-112, 34),
+            (-118, 34),
         ),
         (
             f"Final oro.onnx (EXP-06a)\n({oro['acc_int8']*100:.2f}%, {oro['score']:.5f})",
@@ -480,18 +492,20 @@ def plot_incremental_pareto(
             MODEL_COLORS["oro"],
             "*",
             220,
-            (14, -4),
-            (14, -4),
+            (16, -24),
+            (16, -24),
         ),
+        ("Ph.4 c2_64_c3_92\n(62.83% test*, 0.04697)", 70.67, 2.447, 62.83, 0.04697, "#9333ea", "s", 68, (-115, -36), (-115, -36)),
     ]
 
     val_points = [
-        ("Optuna R1 t010 (val 64.28%)\nReLU6 LUTs, CLE=0", 109.80, 3.868, 64.28, 0.07320, "#7c3aed", "D", 68, (-14, 12), (12, 22)),
-        ("Optuna R2 t029 (val 66.64%)\n30 KiB RAM > Plata", 94.28, 4.126, 66.64, 0.06610, "#dc2626", "D", 72, (14, 4), (14, 4)),
+        ("Optuna R1 t010 (val 64.28%)\nReLU6 LUTs, CLE=0", 109.80, 3.868, 64.28, 0.07320, "#7c3aed", "D", 68, (-36, 30), (14, 22)),
+        ("Optuna R2 t029 (val 66.64%)\n30 KiB RAM > Plata", 94.28, 4.126, 66.64, 0.06610, "#dc2626", "D", 72, (12, 16), (14, 16)),
         ("EXP-05 Step 1 prune (val 63.32%)", 134.09, 8.010, 63.32, 0.10250, "#9ca3af", "o", 55, (-12, -26), (-48, -28)),
-        ("Phase 3 c3_96 bae483a\n(val 61.90%)", 80.02, 2.842, 61.90, 0.05346, "#6b7280", "o", 62, (-96, -24), (-96, -24)),
-        ("Phase 4 QAT-A (val 63.73%)", 80.02, 2.842, 63.73, 0.05346, "#0891b2", "o", 62, (-102, 2), (-102, 2)),
-        ("Phase 4 2-stage (val 63.90%)\nEXP-01-c3_96 (score 0.05346)", 80.02, 2.842, 63.90, 0.05346, "#059669", "^", 85, (-96, 30), (-96, 30)),
+        ("Phase 3 c3_96 bae483a\n(val 61.90%)", 80.02, 2.842, 61.90, 0.05346, "#6b7280", "o", 62, (-20, -48), (-18, -48)),
+        ("Ph.4 c3_96 QAT-v3 (val 65.46%)", 80.02, 2.842, 65.46, 0.05346, "#059669", "^", 80, (-120, 44), (-125, 44)),
+        ("Ph.4 c3_80 (val 62.28%)", 71.11, 2.725, 62.28, 0.04830, "#ea580c", "o", 56, (-115, -62), (-115, -62)),
+        ("Ph.4 c2_76_c3_84 reglite\n(val 63.46%)", 71.61, 2.656, 63.46, 0.04829, "#0891b2", "o", 60, (-122, 2), (-124, 2)),
     ]
 
     # Plot filled markers for official test deliverables
@@ -532,13 +546,14 @@ def plot_incremental_pareto(
         # Bronce track: Parcial Bronce -> t010 -> bronce.onnx
         ((154.22, 63.51), (109.80, 64.28), (9.669, 63.51), (3.868, 64.28), "#7c3aed", "-"),
         ((109.80, 64.28), (br["pesos_bytes"] / 1024.0, br["acc_int8"] * 100.0), (3.868, 64.28), (br["macs"] / 1e6, br["acc_int8"] * 100.0), MODEL_COLORS["bronce"], "-"),
-        # Plata/Comp track: Parcial Plata -> t029 -> plata.onnx -> Phase 4 2-stage frontier
+        # Plata/Comp track: Parcial Plata -> t029 -> Phase 2 EXP-01 -> Phase 4 plata.onnx (c3=96)
         ((120.25, 62.11), (94.28, 66.64), (5.362, 62.11), (4.126, 66.64), "#dc2626", "-"),
-        ((94.28, 66.64), (pl["pesos_bytes"] / 1024.0, pl["acc_int8"] * 100.0), (4.126, 66.64), (pl["macs"] / 1e6, pl["acc_int8"] * 100.0), MODEL_COLORS["plata"], "-"),
+        ((94.28, 66.64), (89.92, 63.60), (4.126, 66.64), (2.975, 63.60), "#64748b", "-"),
+        ((89.92, 63.60), (pl["pesos_bytes"] / 1024.0, pl["acc_int8"] * 100.0), (2.975, 63.60), (pl["macs"] / 1e6, pl["acc_int8"] * 100.0), MODEL_COLORS["plata"], "-"),
         # Oro track: Parcial Oro -> oro.onnx
         ((52.47, 52.34), (oro["pesos_bytes"] / 1024.0, oro["acc_int8"] * 100.0), (0.999, 52.34), (oro["macs"] / 1e6, oro["acc_int8"] * 100.0), MODEL_COLORS["oro"], "-"),
         # Phase 3 -> Phase 4 vertical QAT transfer lift on c3=96
-        ((80.02, 61.90), (80.02, 63.90), (2.842, 61.90), (2.842, 63.90), "#059669", "-"),
+        ((80.02, 61.90), (80.02, 65.46), (2.842, 61.90), (2.842, 65.46), "#059669", "-"),
         # EXP-05 pruning trajectory
         ((154.22, 63.51), (134.09, 63.32), (9.669, 63.51), (8.010, 63.32), "#9ca3af", ":"),
     ]
@@ -589,10 +604,12 @@ def plot_incremental_pareto(
         ("EXP-05 Step 1\n(val 63.32%)", 0.10250, "#9ca3af"),
         ("Parcial Plata*\n(test 62.11%)", 0.08468, "#6b7280"),
         ("Optuna R1 t010\n(val 64.28%)", 0.07320, "#7c3aed"),
-        ("Optuna R2 t029*\n(val 66.64%, 30K RAM)", 0.06610, "#dc2626"),
+        ("Optuna R2 t029*\n(val 66.64%, 30K)", 0.06610, "#dc2626"),
         ("Final bronce.onnx\n(test 63.57%)", float(br["score"]), MODEL_COLORS["bronce"]),
-        ("Final plata.onnx\n(test 63.60%, BEST)", float(pl["score"]), MODEL_COLORS["plata"]),
-        ("Phase 4 EXP-01-c3_96\n(val 63.90%, -0.10pp)", 0.05346, "#059669"),
+        ("Ph.2 plata EXP-01\n(test 63.60%)", 0.05921, "#64748b"),
+        (f"Final plata (Ph.4)\n(test {pl['acc_int8']*100:.2f}%, BEST)", float(pl["score"]), MODEL_COLORS["plata"]),
+        ("Ph.4 c3_80 / reglite*\n(val 62.28 / 63.46%)", 0.04829, "#0891b2"),
+        ("Ph.4 c2_64_c3_92*\n(test 62.83%)", 0.04697, "#9333ea"),
     ]
     xs = np.arange(len(score_stages))
     sc_vals = [s[1] for s in score_stages]
@@ -602,12 +619,12 @@ def plot_incremental_pareto(
     for b, val in zip(bars, sc_vals):
         red_pct = (1.0 - val / 0.11970) * 100.0
         tag = f"{val:.5f}\n({-red_pct:+.1f}% vs P.Br)" if val < 0.11970 else f"{val:.5f}\n(base)"
-        ax_scr.text(b.get_x() + b.get_width() * 0.5, val + 0.0035, tag, ha="center", va="bottom", fontsize=7.6, fontweight="bold")
+        ax_scr.text(b.get_x() + b.get_width() * 0.5, val + 0.0035, tag, ha="center", va="bottom", fontsize=7.2, fontweight="bold")
     ax_scr.set_xticks(xs)
-    ax_scr.set_xticklabels([s[0] for s in score_stages], fontsize=8.0)
+    ax_scr.set_xticklabels([s[0] for s in score_stages], fontsize=7.3)
     ax_scr.set_ylim(0.0, 0.145)
     ax_scr.set_ylabel("Competition Score (lower is better)")
-    ax_scr.set_title("C. Incremental Competition Score Reduction vs. Baseline ResNet-56 (Score = 1.0000)  [*did not clear Plata]", fontsize=11.0)
+    ax_scr.set_title("C. Incremental Competition Score Reduction vs. Baseline ResNet-56 (Score = 1.0000)  [*failed Bronce, comp. gate, or Plata RAM]", fontsize=10.8)
     ax_scr.grid(axis="y", alpha=0.25)
 
     fig.suptitle(

@@ -1,17 +1,17 @@
 {
   "modelo": "plata.onnx",
-  "parametros": 69452,
-  "macs": 2974912,
+  "parametros": 59548,
+  "macs": 2841728,
   "pico_activaciones_bytes": 20480,
   "pico_en": "MaxPool /features/features.1/MaxPool",
-  "pesos_bytes": 92080,
-  "acc_int8": 0.636,
-  "acc_float": 0.6418,
+  "pesos_bytes": 81936,
+  "acc_int8": 0.6385,
+  "acc_float": 0.6071,
   "niveles": [
     "Bronce",
     "Plata"
   ],
   "nivel": "Plata",
   "compite": true,
-  "score": 0.059206290724098096
+  "score": 0.053457351500307296
 }
