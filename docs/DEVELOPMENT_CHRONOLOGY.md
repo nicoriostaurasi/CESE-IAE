@@ -1,6 +1,6 @@
 # CESE-IAE CIFAR-100 ESP32-S3 Compression: Chronological Development Report
 
-> **Context Purpose:** Self-contained chronological record across `aml-tests`, `aml-dev` (pre-Phase 2, merged `aml-dev-phase2`, and Phase 3 commits `3bcdac8..d81110b`), and `aml-dev-phase4` (**CLOSED** on December 15, 2026 after promoting `exp01_c3_96_p4_long350` to `entregables_finales/plata.onnx`). Intended as an authoritative reference for starting Phase 5 (`EXP-06b` Oro) in a separate commit.
+> **Context Purpose:** Self-contained chronological record across `aml-tests`, `aml-dev` (pre-Phase 2, merged `aml-dev-phase2`, and Phase 3 commits `3bcdac8..d81110b`), `aml-dev-phase4` (**CLOSED** on December 15, 2026 after promoting `exp01_c3_96_p4_long350` to `entregables_finales/plata.onnx`), and `aml-dev-phase5` (**CLOSED** on December 15, 2026 after promoting `exp06b_p5_long350` to `entregables_finales/oro.onnx`).
 
 ---
 
@@ -17,19 +17,23 @@ $$\text{score} = 0.5 \times \frac{\text{pesos\_bytes}}{971,760} + 0.5 \times \fr
 | **Plata** | $128.0\text{ KiB}$ | $24.0\text{ KiB}$ | $8.00\text{ M}$ | $62.00\%$ ($63.00\%$ if competing) | $\ge 63.00\%$ ($64.00\%$ comp.) |
 | **Oro** | $64.0\text{ KiB}$ | $16.0\text{ KiB}$ | $2.00\text{ M}$ | $52.00\%$ | $\ge 54.00\%$ |
 
-### Current Frozen Portfolio (`entregables_finales/` — Post-Phase 4 Promotion)
+### Current Frozen Portfolio (`entregables_finales/` — Post-Phase 5 Promotion)
 All three tiers are cleared with three structurally distinct, non-overlapping models audited on all $10,000$ official `test` images in CPU `esp-ppq` (`PYTHONHASHSEED=0 PYTHONUTF8=1`):
 
 | Deliverable | Architecture / Origin | Fused Params | `.espdl` Flash | Peak RAM | MACs | Test FP32 | Test `int8` | Official Score | Status |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|
 | [`bronce.onnx`](../entregables_finales/bronce.onnx) | `EXP-02a` (`Basic + DWS + head 80`) | $67,308$ | $94,528\text{ B}$ ($92.31\text{ KiB}$) | $20.0\text{ KiB}$ | $3.868\text{ M}$ | $63.52\%$ | **$63.57\%$** | $0.06402$ | Cleared `Bronce`, `Plata` (`compite=True`) |
 | [`plata.onnx`](../entregables_finales/plata.onnx) | `exp01_c3_96_p4_long350` (`stem 16 + QARep(24) + 3xDWS(80) + 3xDWS(96)`) | $59,548$ | $81,936\text{ B}$ ($80.02\text{ KiB}$) | $20.0\text{ KiB}$ | $2.842\text{ M}$ | $60.71\%$ | **$63.85\%$** | **$0.05346$** | **Promoted Phase 4 #1 competition deliverable (`compite=True`)** |
-| [`oro.onnx`](../entregables_finales/oro.onnx) | `EXP-06a` (`QARep stem 12 + QARep(28) + qa_dw(56,96)`) | $35,048$ | $51,728\text{ B}$ ($50.52\text{ KiB}$) | $15.0\text{ KiB}$ | $1.720\text{ M}$ | $58.77\%$ | **$58.80\%$** | $0.03346$ | Cleared `Oro` ($+6.80\text{ pp}$ margin; `compite=False`; untouched until Phase 5) |
+| [`oro.onnx`](../entregables_finales/oro.onnx) | `exp06b_p5_long350` (`QARep stem 12 + QARep(28) + 2xQADW(64) + 2xQADW(120)`, Fase 5) | $46,584$ | $63,552\text{ B}$ ($62.06\text{ KiB}$) | $15.0\text{ KiB}$ | $1.928\text{ M}$ | $58.63\%$ | **$60.70\%$** | $0.04036$ | **Promoted Phase 5 Oro deliverable (`+8.70 pp` margin over 52%, `+1.90 pp` vs `EXP-06a`; `compite=False`)** |
 
 ### Phase 4 Outcome (`aml-dev-phase4` — CLOSED)
 * **Phase 4 Champion Promoted (`plata.onnx`, `compite = True`):** **`exp01_c3_96_p4_long350`** (`EXP-01-c3_96`, $59,548$ fused ONNX params / $58,740$ preflight, $81,936\text{ B}$ / $80.02\text{ KiB}$ `.espdl`, $20.0\text{ KiB}$ SRAM, $2.842\text{ M}$ MACs, **`score = 0.05346`**) achieved **`65.46%` CPU `val[512:]` `int8`** ($+1.46\text{ pp}$ above the $64.00\%$ buffered gate; $-9.7\%$ lower score than Phase 2 `plata.onnx` at `0.05921` and $-16.5\%$ below `bronce.onnx` at `0.06402`). Verified by SHA-256 against `_qat.onnx` (`aeac4867...`) and audited **once** on official CPU `test` at **`63.85%` `int8`** (`60.71%` FP32, `Bronce, Plata`, `+0.85 pp` above Bronce floor), then promoted under Option A to `entregables_finales/plata.onnx`.
 * **Sub-`0.0490` Exploration Concluded:** Three $\approx 50\text{K}$-parameter surgical runs targeting Leaderboard #1 (`0.04900`) — `exp01_c3_80` ($62.28\%$ val, `0.04830`), `exp01_c2_64_c3_92` ($63.57\%$ val / $62.83\%$ test, `0.04697`), and `exp01_c2_76_c3_84_reglite` ($63.46\%$ val, `0.04829`) — all converged to a hard **FP32 representational ceiling of $64.02\%\text{--}64.51\%$**. Because `exp01_c2_76_c3_84_reglite` missed the $64.00\%$ gate, it will **not** be evaluated on `test`.
-* **Next Phase Boundary:** Phase 4 is closed with no further `~50k` channel shuffles. Phase 5 (`EXP-06b` Oro upgrade onto the verified `c2ff327` pipeline) will begin in a separate commit.
+* **Next Phase Boundary:** Phase 4 closed cleanly at `95b5c03`, handing off to `aml-dev-phase5` for the `EXP-06b` Oro upgrade.
+
+### Phase 5 Outcome (`aml-dev-phase5` — CLOSED)
+* **Phase 5 Oro Champion Promoted (`oro.onnx`, `compite = False`):** **`exp06b_p5_long350`** (`EXP-06b`, `QAT-P5-REANCHOR_ep19_ema`, $46,584$ fused ONNX params / $46,124$ preflight, $63,552\text{ B}$ / $62.06\text{ KiB}$ `.espdl`, $15.0\text{ KiB}$ SRAM, $1.928\text{ M}$ MACs, **`score = 0.04036`**) reached **`61.85%` CPU `val[512:]` `int8`** ($0$ anchor scale shifts, $+0.067\text{ pp}$ transfer gap) without FP32 retraining via dynamic attractor re-anchoring, then audited **once** on official CPU `test` via `phase5/promote_oro.py` at **`60.70%` `int8`** ($58.63\%$ FP32, **`+1.90 pp`** over Phase 2 `EXP-06a` at $58.80\%$, $+8.70\text{ pp}$ over the $52.00\%$ Oro requirement) and promoted into `entregables_finales/oro.onnx`.
+* **Codebase Isolation Preserved:** All Phase 5 additions (`EXP-06b` preset, EMA tie-breaking, scale-diff logging, post-only QAT recovery, and `promote_oro.py`) live strictly inside `phase5/` (`f735cdb`), leaving `phase4/` completely untouched relative to frozen closure commit `95b5c03`.
 
 ### Non-Negotiable Session Invariants
 1. **Strict Test Isolation (Rule 1):** Never load, train on, calibrate on, or evaluate on the $10,000$-image `test` split during development. Use `train` ($45,000$), `val[:512]` (`esp-ppq` / QAT calibration), and `val[512:]` ($4,488$ validation / model selection). Never evaluate failed-gate runs (`c3_80`, `c2_76_c3_84_reglite`) on `test`.
@@ -48,6 +52,7 @@ flowchart LR
     AP2 --> PR2["PR #2 f584ae6 -> main (12-09 to 12-10)"]
     AP2 --> P3["aml-dev: Phase 3 commits 3bcdac8..d81110b + archive (12-10 to 12-15, 13 commits)"]
     AP2 --> P4["aml-dev-phase4: phase4/ PoT-QAT v3, dual PTQ-0 & 4-run Pareto sweep (12-13 to 12-15, CLOSED)"]
+    P4 --> P5["aml-dev-phase5: phase5/ EXP-06b Oro & QAT-P5-REANCHOR (12-15, CLOSED)"]
 ```
 
 | Branch | Date Range | Commits | Status | Primary Scope | Key Milestone |
@@ -56,7 +61,8 @@ flowchart LR
 | `aml-dev` (pre-Phase 2) | `2026-11-30` .. `2026-12-05` | `90f9539` .. `41a1c0c` ($11$) | Merged to `main` (`f584ae6`) | Root notebooks + `experimentos/` + `docs/` | Automated Optuna ONNX search (`t010` at `score 0.0732`, `t029` at `score 0.0661`) |
 | `aml-dev-phase2` *(merged into `aml-dev`)* | `2026-12-06` .. `2026-12-08` | `cac0bee` .. `6791d3f` ($19$) | Merged into `aml-dev` and `main` | `phase2/`, `docs/`, `entregables_finales/` | Clean `phase2/` framework, Waves 1--3 (`EXP-01..06`), `bronce/plata/oro` `10/10` test deliverables |
 | `aml-dev` (Phase 3) | `2026-12-10` .. `2026-12-15` | `3bcdac8` .. `d81110b` ($10$) + docs/notebooks | Active branch (unmerged to `main`) | `phase3/`, `notebooks/entrenamiento_phase3_colab.ipynb`, `experimentos/` | $350$-ep `CutMix`/`TrivialAugment`/annealing, PoT-QAT v2, first $350$-ep run ($61.90\%$), transfer-gap diagnosis |
-| `aml-dev-phase4` | `2026-12-13` .. `2026-12-15` | `56e591c` .. closure | **CLOSED (Promoted `plata.onnx`)** | `phase4/`, `notebooks/entrenamiento_phase4_colab.ipynb`, `tests/`, `entregables_finales/plata.*` | `exp01_c3_96` hits **$65.46\%$ `val` / $63.85\%$ `test` `int8` (`score 0.05346`, promoted `plata.onnx`)**; `~50k` ceiling mapped (`c3_80`, `c2_64_c3_92`, `c2_76_c3_84_reglite`) |
+| `aml-dev-phase4` | `2026-12-13` .. `2026-12-15` | `56e591c` .. `95b5c03` ($17$) | **CLOSED (Promoted `plata.onnx`)** | `phase4/`, `notebooks/entrenamiento_phase4_colab.ipynb`, `tests/`, `entregables_finales/plata.*` | `exp01_c3_96` hits **$65.46\%$ `val` / $63.85\%$ `test` `int8` (`score 0.05346`, promoted `plata.onnx`)**; `~50k` ceiling mapped (`c3_80`, `c2_64_c3_92`, `c2_76_c3_84_reglite`) |
+| `aml-dev-phase5` | `2026-12-15` | `2dbd284` .. `82f1e6a` + closure docs | **CLOSED (Promoted `oro.onnx`)** | `phase5/`, `notebooks/entrenamiento_phase5_colab.ipynb`, `experimentos/`, `tests/`, `entregables_finales/oro.*` | `EXP-06b` (`QAT-P5-REANCHOR`) hits **$61.85\%$ `val` / $60.70\%$ `test` `int8` (`score 0.04036`, `+1.90 pp` over `EXP-06a`, promoted `oro.onnx`)** |
 
 ---
 
@@ -151,6 +157,37 @@ Created `phase4/` and `notebooks/entrenamiento_phase4_colab.ipynb` branched off 
 | `exp01_c2_76_c3_84_p4_long350_reglite` | `c2ff327` | `val[512:]` | $50,980$ *(50,240 preflight)* | $71.61$ | $20.0$ | $2.656$ | $64.42\%$ | $59.49\%$ | $63.46\%$ | $+0.802$ | $0.04829$ | FAIL (`< 64.0%`; **no `test`**) |
 | *Leaderboard #1 (Grupo 20)* | *Ref.* | `test` | — | $72.00$ | $17.0$ | $2.790$ | — | — | $63.15\%$ | — | $0.04900$ | Current #1 |
 
+### 3.7 `aml-dev-phase5` (`2026-12-15`, `2dbd284` .. `82f1e6a`, **CLOSED**)
+Branched from `aml-dev-phase4` (`95b5c03`) to upgrade the **Oro** deliverable (`EXP-06b`) within the strict $\le 64.0\text{ KiB}$ Flash, $\le 16.0\text{ KiB}$ SRAM, and $\le 2.00\text{ M}$ MACs budget without modifying `phase4/` or Phase 2/4 deliverables.
+
+- **Commit `2dbd284` — `EXP-06b` Preset, `QADWBlock` Parity & Diagnostics:**
+  - Designed `EXP-06b` (`conv_s1_maxpool_qa(12) + 1xQARep(28) + 2xQADW(64) + 2xQADW(120)`), using $46,584$ fused ONNX params ($46,124$ preflight), $63,552\text{ B}$ ($62.06\text{ KiB}$) `.espdl`, $15.0\text{ KiB}$ peak RAM, and $1.928\text{ M}$ MACs.
+  - Pre-Colab preflight verified `46,124` preview params (`fuse_diff = 7.45e-09`, `n_clip = 0`, `n_bn = 0`, `pred_espdl = 60.95 KiB`); post-training CPU parity on `best_main@ep298` (`46,584` fused ONNX params) verified `fuse_diff = 9.06e-6`, full-chain CLE (`cle_pairs = 9`), and `esp-ppq` mapping (`esp_matched = 14 / 14`). Added EMA near-tie breaking (`<= 0.05 pp`) under `max_raw_ema`, automatic `ptq0` vs. `qat` PoT scale-diff logging, and `oro_upgrade_gate_ok`.
+- **Commit `60ab661` — Initial 350-Epoch T4 Run (`experimentos/01_entrenamiento_phase5_colab.ipynb`, `exp06b_p5_long350`):**
+  - **FP32 & Dual `PTQ-0`:** `best_main@ep298` hit $62.77\%$ EMA FP32 (`best_anneal@ep341 = 62.75%`); dual `PTQ-0` selected `main@ep298` at **$60.43\%$** CPU `val[512:]` `int8` over `anneal@ep341` ($57.82\%$, which drifted on `8` scale entries / `3` activated tensors, adding `/features/features.4/pw/pw.1/Relu_output_0`: $0.25 \to 0.125$ and `features.5.dw.0.bias`: $0.00390625 \to 0.001953125$).
+  - **Initial `PoT-QAT v3` (`lr=5e-5`, `self_kd=0.80`):** Epoch-0 parity held cleanly ($60.47\%$, $+0.045\text{ pp}$), and FakeQ peaked at $62.37\%$ (`ema@ep3`, unwrapped FP32 $60.03\%$), **but** CPU `esp-ppq` collapsed $-2.76\text{ pp}$ to **$59.60\%$ `int8`**. Scale-diff inspection traced the collapse to `6` scale entries (`2` shared boundary KL activations + `2` passive biases: `/features/features.5/dw/dw.1/Relu_output_0`: $0.125 \to 0.0625$ and `/pool/GlobalAveragePool_output_0` + overlapped aliases: $0.125 \to 0.25$), while all weights held $0$ shifts.
+- **Commit `f6d559a` — Post-Only QAT Recovery (`run_p5_qat_recovery`):**
+  - Reused the cached `exp06b_p5_long350.best_main_ema_fp32.pth` checkpoint (`main@ep298`, zero FP32 retraining) with top-$K$ (`K=3`) candidate exports across three zero-KURE variants:
+    - `QAT-P5-LR15` (`ptq0.json` anchor, `lr=1.5e-5`): `ep9_raw` $= 60.52\%$ CPU `int8` ($62.50\%$ FakeQ, $-1.983\text{ pp}$ gap, $8$ anchor shifts).
+    - `QAT-P5-LR25` (`ptq0.json` anchor, `lr=2.5e-5`): `ep4_ema` $= 60.05\%$ CPU `int8` ($62.28\%$ FakeQ, $-2.228\text{ pp}$ gap, $6$ anchor shifts).
+    - **`QAT-P5-REANCHOR` (`existing_qat_json` dynamic attractor, `lr=3e-5`, `self_kd=0.80`):** **WINNER** at `ep19_ema` = **`61.85%` CPU `val[512:]` `int8`** (`epoch0_fakeq_val = 58.47%` $\to$ `+3.38 pp` gain, $61.79\%$ final FakeQ, $+0.067\text{ pp}$ transfer gap, **$0$ shifts vs. anchor**, $+1.43\text{ pp}$ over `PTQ-0`, $+0.914\text{ pp}$ E2E drop vs. pre-QAT $62.77\%$ FP32, unwrapped FP32 $58.56\%$, `score = 0.04036`).
+- **Commit `f735cdb` — Package Isolation (`phase5/`):**
+  - Moved all Phase 5 runner, diagnostic, and quantization modules cleanly into `phase5/` (`colab_runner.py`, `diag_qat_transfer.py`, `quant_hardening.py`) and restored `phase4/` byte-for-byte to frozen commit `95b5c03` ($64$ `pytest` tests + $8/8$ `phase4` checks passing).
+- **Commits `71f872d` & `82f1e6a` — CLI Promotion & Official CPU `test` Audit (`oro.onnx`):**
+  - Fixed cached-rerun floor reporting in `run_p5_qat_recovery`, updated the clean template and executed recovery summary (Section 14) in `notebooks/entrenamiento_phase5_colab.ipynb` (distinct from the initial 350-epoch archive in `experimentos/01_entrenamiento_phase5_colab.ipynb`), and added `phase5/promote_oro.py` ($66$ `pytest` tests passing offline).
+  - Verified `exp06b_p5_long350.onnx == QAT-P5-REANCHOR_ep19_ema.onnx` (`8a3ddc65...`) and ran `referencias/evaluar.py --device cpu` **once** on the $10,000$-image `test` split: **`60.70%` `test` `int8`** ($58.63\%$ FP32, $63,552\text{ B}$ / $62.06\text{ KiB}$, $15.0\text{ KiB}$ RAM, $1.928\text{ M}$ MACs, `Oro`, **`score = 0.04036`**), beating frozen Phase 2 `oro.onnx` by **`+1.90 pp`** and promoting cleanly into `entregables_finales/oro.onnx`.
+
+### 3.8 Phase 5 Oro Comparison (`EXP-06b` on `val[512:]` & `test`)
+
+| Variant / Reference | Anchor | Split | FakeQ (%) | CPU `int8` (%) | Gap (pp) | Anchor Shifts | E2E Drop (pp) | Score | Notes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| `EXP-06a` *(Phase 2 `oro.onnx`)* | `ptq0` | `val` / `test` | — | $59.00$ / $58.80$ | — | — | — | $0.03346$ | Previous frozen Oro deliverable |
+| `EXP-06b` `PTQ-0` (`main@ep298`) | `ptq0_main` | `val[512:]` | — | $60.43$ | — | $0$ | $+2.340$ | $0.04036$ | Post-CLE baseline; `anneal@341 = 57.82%` |
+| `EXP-06b` Initial `PoT-QAT v3` (`ep3_ema`) | `ptq0_main` | `val[512:]` | $62.37$ | $59.60$ | $-2.76$ | $2$ act (+bias) | $+3.164$ | $0.04036$ | Collapsed due to 2 boundary KL shifts |
+| `QAT-P5-LR15` (`ep9_raw`) | `ptq0_main` | `val[512:]` | $62.50$ | $60.52$ | $-1.983$ | $8$ | $+2.250$ | $0.04036$ | Low LR still triggered 8 shifts |
+| `QAT-P5-LR25` (`ep4_ema`) | `ptq0_main` | `val[512:]` | $62.28$ | $60.05$ | $-2.228$ | $6$ | $+2.718$ | $0.04036$ | Intermediate LR triggered 6 shifts |
+| **`QAT-P5-REANCHOR` (`ep19_ema`, `oro.onnx`)** | **`existing_qat_json`** | **`val[512:]` / `test`** | **$61.79$** | **$61.85$ / $60.70$** | **`+0.067`** *(val)* | **$0$** | **$+0.914$** *(val)* | **$0.04036$** | **Promoted `oro.onnx` (`+1.90 pp` `test` gain)** |
+
 ---
 
 ## 4. Consolidated Empirical Laws & Disproved Dead Ends
@@ -163,13 +200,14 @@ Created `phase4/` and `notebooks/entrenamiento_phase4_colab.ipynb` branched off 
 | **Annealing Handoff** | **Dual-stage `PTQ-0` selector** (`fp32_selection_criterion = "max_ptq0_int8"` comparing `main` vs. `anneal`) | Unconditionally promoting `ep 350` annealed EMA | Prevented late-annealing `PTQ-0` cliffs (`c3_80`: $53.94\%$) and correctly selected `anneal` on `c2_64_c3_92` ($60.72\%$) vs. `main` on `c2_76_c3_84` ($59.49\%$) |
 | **`PoT-QAT v3` Calibration** | **Single-stage frozen `esp-ppq` scales** (`two_stage = False`, `freeze_act_scales = True`, `lr = 5e-5`) with verified $+0.00\text{ pp}$ Epoch-0 parity | Naive `abs_max` QAT (`lr=2e-4`) and **two-stage recalibration** (`two_stage = True`) once Epoch-0 parity is exact | Single-stage achieved **$65.46\%$** (`c3_96`, $+0.468\text{ pp}$ E2E drop) and $0.00\text{ pp}$ transfer gap on `c2_64_c3_92`; `QAT-I` (`two_stage=True`) dropped $-1.36\text{ pp}$ on recalibration (`64.22%`) |
 | **QAT Regularization** | `kure_lambda = 0.0`, `qat_act_overflow_lambda = 0.0`, `self_kd_alpha = 0.80` | `kure_lambda = 1e-3` and **`qat_act_overflow_lambda = 1e-3`** during `PoT-QAT` | `QAT-C` (`kure`) regressed $-0.47\text{ pp}$; `act_overflow_lambda=1e-3` diverged Stage-2 loss and regressed `c3_96` to $59.65\%\text{--}61.59\%$ |
+| **Boundary Scale Shifts (Re-Anchoring)** | Dynamic post-shift attractor re-anchoring (`QAT-P5-REANCHOR`) + EMA tie-break ($\le 0.05\text{ pp}$) | Freezing QAT on an unstable `ptq0` KL boundary without attractor re-anchoring | `QAT-P5-REANCHOR` (`0` anchor shifts, $+0.067\text{ pp}$ gap) lifted `EXP-06b` from $59.60\%$ to **$61.85\%$ `val` / $60.70\%$ `test`**, whereas `LR15`/`LR25` on `ptq0.json` kept $6\text{--}8$ shifts ($-1.98\text{ to }-2.23\text{ pp}$ gap) |
 
 ---
 
-## 5. Current Codebase Map (`aml-dev-phase4` — Phase 4 Closed)
+## 5. Current Codebase Map (`aml-dev-phase5` — Phase 5 Closed)
 
-- `phase2/`: Frozen Wave 1--3 architecture, pruner, CLE/PoT-QAT v1, and runner (`models.py`, `screen_arch.py`, `eval_val.py`, `trainer.py`, `quant_hardening.py`, `pruning.py`, `run_exp.py`, `ledger.py`, `test_phase2_pipeline.py`). Reused by `phase4/` for `ConfigurableNet` / `fuse_model` / `apply_cle_auto` / `screen_pytorch_module`.
-- `phase4/`: Production-verified Phase 4 pipeline:
+- `phase2/`: Frozen Wave 1--3 architecture, pruner, CLE/PoT-QAT v1, and runner (`models.py`, `screen_arch.py`, `eval_val.py`, `trainer.py`, `quant_hardening.py`, `pruning.py`, `run_exp.py`, `ledger.py`, `test_phase2_pipeline.py`). Reused by `phase4/` and `phase5/` for `ConfigurableNet` / `fuse_model` / `apply_cle_auto` / `screen_pytorch_module`.
+- `phase4/`: Frozen Phase 4 pipeline (`95b5c03`, untouched during Phase 5 closure):
   - `splits.py`: Rule-1 zero-leakage loader (`train` $45\text{K}$, `val[:512]`, `val[512:]`).
   - `trainer.py`: `CutMix` + `TrivialAugment` + `reflect` pad + `anneal_epochs` + `best_stop_acc` early stopping + `wd_fc_mult`/`wd_dw_mult` param partitioning.
   - `quant_hardening.py`: `PoTQuant*` + aux pre-GAP/pre-Add wrappers, exact Epoch-0 `esp-ppq`/KL calibration, single-stage frozen `PoT-QAT v3`, `quiet_esp_ppq_io`, `unwrap_pot_qat`.
@@ -177,19 +215,23 @@ Created `phase4/` and `notebooks/entrenamiento_phase4_colab.ipynb` branched off 
   - `eval_val.py`: Subprocess CPU `esp-ppq` validator on `val[512:]` + buffered tier gates.
   - `colab_runner.py`: Two-tier cache fingerprinting, dual-stage `PTQ-0` selector (`max_ptq0_int8`), `RunConfig`, `run_pipeline`, `run_qat_ablation_suite`, safe promotion (`promote_if_gate_ok`).
   - `plot_deliverables.py`: Offline `int8` confusion matrices (`test`) and incremental Pareto trajectory generator (`figures/pareto_mejora_incremental.png`).
-- `notebooks/entrenamiento_phase4_colab.ipynb` & `experimentos/01_entrenamiento_phase4_colab.ipynb`: Clean Colab template and canonical executed Phase 4 run.
-- `tests/` & `phase4/test_phase4_pipeline.py`: Deterministic CPU unit and regression tests.
-- `docs/`: `PHASE4_RESULTS_AND_CONCLUSIONS.md`, `PHASE2_RESULTS_AND_CONCLUSIONS.md`, `DEVELOPMENT_CHRONOLOGY.md`.
+- `phase5/`: Isolated Phase 5 Oro upgrade & promotion pipeline:
+  - `colab_runner.py`, `quant_hardening.py`, `diag_qat_transfer.py`: `EXP-06b` preset, `QADWBlock` CLE/scale parity, EMA tie-breaking, automatic `ptq0` vs. `qat` scale-diff logging, top-$K$ tracking, `run_p5_qat_recovery` (`LR15`/`LR25`/`REANCHOR`), and `oro_upgrade_gate_ok`.
+  - `promote_oro.py`: Single-shot CPU `referencias/evaluar.py` runner, Oro gate & SHA-256 distinctness verifier, atomic `entregables_finales/oro.*` promoter.
+  - `results/`: Auditable promotion artifacts (`oro_test_eval.json`, `deliverables_summary.json`, `deliverables_summary.md`).
+- `notebooks/` & `experimentos/`: Clean Colab templates and canonical executed runs (`01_entrenamiento_phase3_colab.ipynb`, `01_entrenamiento_phase4_colab.ipynb`, `01_entrenamiento_phase5_colab.ipynb`).
+- `tests/`, `phase4/test_phase4_pipeline.py` & `tests/test_phase5_oro_parity.py`: Deterministic CPU unit and regression suites.
+- `docs/`: `PHASE5_RESULTS_AND_CONCLUSIONS.md`, `PHASE4_RESULTS_AND_CONCLUSIONS.md`, `PHASE2_RESULTS_AND_CONCLUSIONS.md`, `DEVELOPMENT_CHRONOLOGY.md`.
 - `entregables_finales/`: Frozen deliverables (`bronce.*`, `plata.*`, `oro.*` + official JSON audits).
 
 ---
 
-## 6. Phase 4 Closure & Handoff to Phase 5 (Separate Commit)
+## 6. Phase 4 & Phase 5 Closure Summary
 
-1. **Phase 4 Closed (Current Commit):**
-   - Audited `exp01_c3_96_p4_long350.onnx` by SHA-256 (`aeac4867...`), confirming byte-for-byte identity with `_qat.onnx` (`65.46%` `val[512:]` `int8`, `ema@ep16`).
-   - Executed the **single official CPU `test` evaluation** (`referencias/evaluar.py --device cpu`, `PYTHONHASHSEED=0 PYTHONUTF8=1`): `63.85%` `test` `int8`, `60.71%` FP32, `81,936 B` (`80.02 KiB`), `20.0 KiB` SRAM, `2,841,728` MACs, `score = 0.05346`, `Bronce, Plata`, `compite = True`.
-   - Promoted under Option A into `entregables_finales/plata.*`, preserving three strictly distinct deliverables (`bronce.onnx`, `plata.onnx`, `oro.onnx` with distinct `.onnx` and `.espdl` SHA-256 digests) and leaving `oro.onnx` (`EXP-06a`) untouched.
-   - Finalized `docs/PHASE4_RESULTS_AND_CONCLUSIONS.md`, `docs/DEVELOPMENT_CHRONOLOGY.md`, `README.md`, and `figures/pareto_mejora_incremental.png`.
-2. **Start Phase 5 (`EXP-06b` Oro — Separate Commit After Closure):**
-   - Design and preflight an upgraded **Oro** specialist ($\le 61.5\text{ KiB}$ preflight `.espdl`, $\le 16.0\text{ KiB}$ SRAM, $\le 2.0\text{ M}$ MACs) leveraging the unused $\approx 13.5\text{ KiB}$ Flash headroom over `EXP-06a` (`50.52 KiB`, $58.80\%$ `test`) and train it once on the verified `c2ff327` pipeline (`CUTMIX_PROB = 0.0`, `KD_MODE = "logit_std"`, `WD_FC_MULT = 2.0`, `QAT_LR = 5e-5`).
+1. **Phase 4 Closed (`95b5c03`):**
+   - Audited `exp01_c3_96_p4_long350.onnx` (`aeac4867...`) once on official CPU `test`: `63.85%` `test` `int8`, `60.71%` FP32, `81,936 B` (`80.02 KiB`), `20.0 KiB` SRAM, `2,841,728` MACs, `score = 0.05346`, `Bronce, Plata`, `compite = True`; promoted to `entregables_finales/plata.*`.
+2. **Phase 5 Closed (`82f1e6a`):**
+   - Audited `exp06b_p5_long350.onnx` (`8a3ddc65...`, `QAT-P5-REANCHOR_ep19_ema`, `61.85%` `val[512:]`) once on official CPU `test` via `phase5/promote_oro.py`: **`60.70%` `test` `int8`** (`58.63%` FP32, `63,552 B` / `62.06 KiB`, `15.0 KiB` SRAM, `1,927,520` MACs, `score = 0.04036`, `Oro`, `compite = False`, `+1.90 pp` over Phase 2 `oro.onnx`) and promoted to `entregables_finales/oro.*`.
+   - Verified strict three-deliverable SHA-256 uniqueness across all final models (`.onnx` / `.espdl`): `bronce` (`268c8a32...` / `1ef97f60...`), `plata` (`aeac4867...` / `3357362f...`), and `oro` (`8a3ddc65...` / `d1c81acc...`).
+3. **Documentation & Visualization Sync (No Further Training Needed):**
+   - Updated `docs/PHASE5_RESULTS_AND_CONCLUSIONS.md`, `docs/DEVELOPMENT_CHRONOLOGY.md`, `docs/PHASE4_RESULTS_AND_CONCLUSIONS.md`, and `README.md` to reflect the promoted Phase 5 `oro.onnx` (`60.70%` `test`, `score = 0.04036`) prior to pushing `aml-dev-phase5`. Only optional regeneration of `figures/pareto_mejora_incremental.png` remains if an updated Oro marker is desired.
