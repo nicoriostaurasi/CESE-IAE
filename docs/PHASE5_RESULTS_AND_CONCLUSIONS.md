@@ -78,6 +78,7 @@ Auditing `exp06b_p5_long350.onnx` (`8a3ddc65...`) **once** via [`phase5/promote_
 * **`acc_int8`:** **`60.70%`** (`-1.15 pp` `val -> test` generalization drift from `61.85%`; **`+1.90 pp`** over frozen Phase 2 `oro.onnx` at `58.80%`; `+8.70 pp` above the `52.00%` Oro floor).
 * **`acc_float`:** `58.63%`.
 * **Hardware & Score:** `63,552 B` (`62.06 KiB`) `.espdl`, `15,360 B` (`15.0 KiB`) peak RAM, `1,927,520` MACs, `input_scale = 0.015625`, `niveles = ["Oro"]`, `compite = False`, `score = 0.04036`.
+* **Confusion Error Breakdown (`test` `10,000` imgs):** `6,070` correct (`60.70%`), `1,185` intra-superclass errors (`11.85%`), and `2,745` inter-superclass errors (`27.45%`); see [`confusion_oro.png`](../figures/confusion_oro.png), [`confusion_comparativa_ganadores.png`](../figures/confusion_comparativa_ganadores.png), [`confusion_metrics_ganadores.json`](../figures/confusion_metrics_ganadores.json), [`pareto_mejora_incremental.png`](../figures/pareto_mejora_incremental.png), [`pareto_parciales_vs_finales.png`](../figures/pareto_parciales_vs_finales.png), and [`comparativa_entregas_finales_vs_fase_2.md`](../entregables_finales/comparativa_entregas_finales_vs_fase_2.md).
 
 ---
 

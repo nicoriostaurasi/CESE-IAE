@@ -1,5 +1,7 @@
 # Comparativa de Resultados: Fase 2 vs. Entregas Parciales (y Optuna)
 
+> **Nota Histórica:** Este informe documenta la comparación congelada al cierre de **Fase 2** (`bronce.onnx` = `EXP-02a`, `plata.onnx` = `EXP-01`, `oro.onnx` = `EXP-06a`). Para las mejoras posteriores de **Fase 4** (`plata.onnx` = `EXP-01-c3_96`, `63.85%`, `score = 0.05346`) y **Fase 5** (`oro.onnx` = `EXP-06b`, `60.70%`, `score = 0.04036`), véase [`comparativa_entregas_finales_vs_fase_2.md`](comparativa_entregas_finales_vs_fase_2.md).
+>
 > **Veredicto Ejecutivo:** **Sí, se lograron mejoras sustanciales y verificables en las tres categorías (`Bronce`, `Plata` y `Oro`)** sobre el conjunto oficial de `test` ($10,000$ imágenes, CPU `esp-ppq`, `PYTHONHASHSEED=0`), con **tres modelos completamente separados y sin superposición** (`bronce.onnx` = `EXP-02a`, `plata.onnx` = `EXP-01`, `oro.onnx` = `EXP-06a`). En `bronce.onnx` el score bajó un **$46.5\%$** frente a la entrega parcial de Bronce ($0.11970 \to \mathbf{0.06402}$), en `plata.onnx` bajó un **$30.1\%$** frente a Plata parcial ($0.08468 \to \mathbf{0.05921}$, mejor puntaje de competencia del portafolio, con $+1.49\text{ pp}$ de accuracy), y en `oro.onnx` (`EXP-06a`) subió **$+6.46\text{ pp}$** hasta **$58.80\%$ `int8`** ($+6.80\text{ pp}$ sobre el piso de $52.00\%$).
 
 ---

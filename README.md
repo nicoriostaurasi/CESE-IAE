@@ -6,7 +6,7 @@ Proyecto final de la Especialización en Sistemas Embebidos / Inteligencia Artif
 
 ## 1. Resultados Oficiales en `test` (10 000 imágenes, CPU)
 
-Los tres entregables finales congelados en [`entregables_finales/`](entregables_finales/) corresponden a **tres modelos completamente separados** (arquitecturas y hashes SHA-256 distintos, sin superposición), acreditan los **tres niveles del TP (calificación 10/10)** y registran un **`score` oficial mínimo de competencia de `0.0535`** (`0.05346`, `11.86x` menos Flash, `2.40x` menos RAM y `44.25x` menos MACs que `baseline_resnet56` en `plata.onnx` tras el cierre de Fase 4) y **`60.70%` en `test` `int8` para Oro** (`0.0404`, `+1.90 pp` sobre Fase 2 en `oro.onnx` tras el cierre de Fase 5; reportes en [`PHASE4_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE4_RESULTS_AND_CONCLUSIONS.md), [`PHASE5_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE5_RESULTS_AND_CONCLUSIONS.md) y [`DEVELOPMENT_CHRONOLOGY.md`](docs/DEVELOPMENT_CHRONOLOGY.md)):
+Los tres entregables finales congelados en [`entregables_finales/`](entregables_finales/) corresponden a **tres modelos completamente separados** (arquitecturas y hashes SHA-256 distintos, sin superposición), acreditan los **tres niveles del TP (calificación 10/10)** y registran un **`score` oficial mínimo de competencia de `0.0535`** (`0.05346`, `11.86x` menos Flash, `2.40x` menos RAM y `44.25x` menos MACs que `baseline_resnet56` en `plata.onnx` tras el cierre de Fase 4) y **`60.70%` en `test` `int8` para Oro** (`0.0404`, `+1.90 pp` sobre Fase 2 en `oro.onnx` tras el cierre de Fase 5; véanse [`comparativa_entregas_finales_vs_fase_2.md`](entregables_finales/comparativa_entregas_finales_vs_fase_2.md), [`PHASE4_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE4_RESULTS_AND_CONCLUSIONS.md), [`PHASE5_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE5_RESULTS_AND_CONCLUSIONS.md) y [`DEVELOPMENT_CHRONOLOGY.md`](docs/DEVELOPMENT_CHRONOLOGY.md)):
 
 | Modelo / Entregable | Arquitectura | Parámetros | `.espdl` (KiB) | Pico RAM (KiB) | MACs (M) | Test FP32 (%) | Test `int8` (%) | Niveles Cumplidos | Compite | Score Oficial |
 |---|---|---:|---:|---:|---:|---:|---:|---|---|---:|
@@ -30,6 +30,10 @@ Los tres entregables finales congelados en [`entregables_finales/`](entregables_
 ![Comparativa Pareto: Entregas Parciales vs. Finales](figures/pareto_parciales_vs_finales.png)
 
 ![Evolución Incremental en la Frontera de Pareto](figures/pareto_mejora_incremental.png)
+
+![Desglose de Confusión de Modelos Ganadores](figures/confusion_comparativa_ganadores.png)
+
+*Desglose de error en `test` (`10,000` imgs, [`confusion_metrics_ganadores.json`](figures/confusion_metrics_ganadores.json)):* `bronce.onnx` (`63.57%` exactas | `11.99%` intra-superclase | `24.44%` inter-superclase), `plata.onnx` (`63.85%` exactas | `11.61%` intra-superclase | `24.54%` inter-superclase), `oro.onnx` (`60.70%` exactas | `11.85%` intra-superclase | `27.45%` inter-superclase).
 
 ---
 
@@ -76,10 +80,10 @@ PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp ALL-PREFLIGHT
 # 2. Entregable bronce.onnx independiente (EXP-02a: Basic+DWS con ReLU pura, 250 ep DKD + EMA -> CLE -> 30 ep PoT-QAT)
 PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-02a --seed 42 --runs-dir runs --ledger experiments_phase2.csv
 
-# 3. Entregable plata.onnx y mejor score de competencia (EXP-01: QARep+DWS, 250 ep DKD + EMA -> Fuse -> CLE -> 30 ep PoT-QAT)
+# 3. Baseline histórico de Plata en Fase 2 (EXP-01: QARep+DWS, 250 ep DKD + EMA -> Fuse -> CLE -> 30 ep PoT-QAT; superado en Fase 4)
 PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-01  --seed 42 --runs-dir runs --ledger experiments_phase2.csv
 
-# 4. Entregable oro.onnx especialista (EXP-06a: QARep stem + qa_dw + 250 ep Logit-Std KD + EMA -> Fuse -> CLE -> 30 ep PoT-QAT)
+# 4. Baseline histórico de Oro en Fase 2 (EXP-06a: QARep stem + qa_dw + 250 ep Logit-Std KD + EMA -> Fuse -> CLE -> 30 ep PoT-QAT; superado en Fase 5)
 PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-06a --seed 42 --runs-dir runs --ledger experiments_phase2.csv
 
 # 5. Experimentos complementarios de ablación y poda estructurada (EXP-03, EXP-04, EXP-05)
@@ -87,9 +91,10 @@ PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-03  --seed 42 -
 PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-04  --seed 42 --runs-dir runs --ledger experiments_phase2.csv
 PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp EXP-05  --seed 42 --runs-dir runs --ledger experiments_phase2.csv
 
-# 6. Gráficos de frontera de Pareto (Fase 2 y Parciales vs. Finales) y verificación offline
+# 6. Gráficos de frontera de Pareto (Fase 2, Parciales vs. Finales, trayectoria incremental y matrices de confusión)
 PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp PLOT-PARETO --ledger experiments_phase2.csv --runs-dir runs --out figures/pareto_final.png
 PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase2.run_exp --exp PLOT-PARCIALES-VS-FINALES --out figures/pareto_parciales_vs_finales.png
+PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase4.plot_deliverables --split test
 ```
 
 Los cuadernos ejecutados en Google Colab T4 (`Runtime 2026.07`, Python 3.12) con todos los logs de entrenamiento y validación se encuentran en [`experimentos/`](experimentos/) (`01_optimizacion_phase2_colab.ipynb` a `03_optimizacion_phase2_colab.ipynb`, además de `01_entrenamiento_phase3_colab.ipynb`, `01_entrenamiento_phase4_colab.ipynb` y `01_entrenamiento_phase5_colab.ipynb`), y las plantillas limpias en [`notebooks/`](notebooks/) (`optimizacion_phase2_colab.ipynb`, `entrenamiento_phase3_colab.ipynb`, `entrenamiento_phase4_colab.ipynb`, `entrenamiento_phase5_colab.ipynb`).
@@ -131,7 +136,7 @@ PYTHONHASHSEED=0 PYTHONUTF8=1 python -m phase5.promote_oro --onnx runs/exp06b_p5
 
 ### 4.3 Qué Funcionó, Qué No y Por Qué
 - **Co-diseño asimétrico + Re-parametrización estructural (`QARepBlock` + `DWS`):** Reducir resolución temprano (`conv_s1_maxpool(16)`) elimina el cuello de botella de RAM en `32x32` (`20.0 KiB <= 24.0 KiB`), mientras que entrenar ramas paralelas `3x3 + 1x1 + Identity` (`QARepBlock`, tanto densas como *depthwise* `qa_dw` en Oro) aumenta la capacidad de optimización y se fusiona algebraicamente (`diff < 1e-5`, verificado en FP64 `< 1e-10`) en una única convolución `3x3` sin sumar un solo byte ni MAC en inferencia.
-- **`ReLU` pura + Cadena completa de CLE + PoT-QAT exacto para ESP32-S3:** Reemplazar `ReLU6` por `ReLU` eliminó las tablas LUT de ESP-DL (`-17.49 KiB` en `EXP-02a`) y habilitó **Cross-Layer Equalization (CLE)** a lo largo de toda la cadena secuencial (`13` pares en `EXP-01`/`EXP-02a`, `9` pares en `EXP-06a`). Combinado con `30` épocas de **PoT-QAT** (escalas simétricas potencia de dos por tensor con redondeo `ROUND_HALF_UP` idéntico a ESP-DL y autodestilación FP32), la caída de cuantización en `test` fue de apenas **`+0.58 pp`** en `bronce`/`plata` y **`-0.03 pp`** en `oro`.
+- **`ReLU` pura + Cadena completa de CLE + PoT-QAT exacto para ESP32-S3:** Reemplazar `ReLU6` por `ReLU` eliminó las tablas LUT de ESP-DL (`-17.49 KiB` en `EXP-02a`) y habilitó **Cross-Layer Equalization (CLE)** a lo largo de toda la cadena secuencial (`13` pares en `EXP-01`/`EXP-02a`, `9` pares en `EXP-06a`/`EXP-06b`). En Fase 2, combinado con `30` épocas de **PoT-QAT** (escalas simétricas potencia de dos por tensor con redondeo `ROUND_HALF_UP` idéntico a ESP-DL y autodestilación FP32), la caída de cuantización en `test` fue de apenas **`+0.58 pp`** en `EXP-01` (`+0.05 pp` en `EXP-02a`) y **`-0.03 pp`** en `EXP-06a`.
 - **Destilación adaptada a la capacidad del estudiante (`DKD` vs. `Logit-Std KD`) y `wd` diferencial:** `DKD` ($\alpha=0.55, T=2.9, \beta=2.2$) con *weight decay* reducido en filtros *depthwise* (`wd_dw = 6e-6`) maximizó la transferencia desde `baseline_resnet56` hacia modelos medianos (`EXP-01`, `EXP-02a`), mientras que **Logit-Standardized KD** ($\alpha=0.45, T=3.0$) evitó saturar al estudiante ultracompacto de `35K` parámetros en Oro (`EXP-06a`, `58.80%` `int8`).
 - **Límites de la poda post-hoc y de redes residuales superficiales:** La poda estructurada de canales sobre `bronce` (`EXP-05`) demostró reducciones monotónicas reales (`-20.4 KiB`, `-1.66M` MACs), pero partir de convoluciones `3x3` densas deja un piso de parámetros y MACs muy superior al de una topología `QARep + DWS` co-diseñada (`0.1025` vs. `0.0592`). Asimismo, el reporte de error por capa (`--error-report`) en `EXP-04` demostró que `plata_ancha` no fallaba por cuantización (`drop = -0.16 pp`, SNR máximo `2.85%`), sino por falta de profundidad representacional en FP32.
 - **Refinamientos de Fases 4 y 5 (`wd_fc_mult`, selector dual `PTQ-0`, `PoT-QAT v3` y re-anclaje `QAT-P5-REANCHOR`):** Aplicar *weight decay* reforzado sobre la cabeza densa (`wd_fc_mult = 2.0`), seleccionar automáticamente entre `main` y `anneal` según `PTQ-0` real en CPU (`max_ptq0_int8`) y alinear `PoT-QAT v3` con paridad `+0.00 pp` en Época 0 permitió promover `EXP-01-c3_96` a `plata.onnx` (`63.85%` `test`, `score = 0.05346`). En Fase 5, cuando `EXP-06b` sufrió un colapso de `-2.76 pp` por dos desplazamientos de escala KL en activaciones de frontera, el re-anclaje dinámico post-only (`QAT-P5-REANCHOR`) anuló los saltos respecto al ancla (`0` shifts, `+0.067 pp` de transferencia) y promovió `oro.onnx` a `60.70%` `test` (`+1.90 pp` sobre `EXP-06a`).

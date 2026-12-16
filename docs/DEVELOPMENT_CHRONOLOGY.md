@@ -53,6 +53,8 @@ flowchart LR
     AP2 --> P3["aml-dev: Phase 3 commits 3bcdac8..d81110b + archive (12-10 to 12-15, 13 commits)"]
     AP2 --> P4["aml-dev-phase4: phase4/ PoT-QAT v3, dual PTQ-0 & 4-run Pareto sweep (12-13 to 12-15, CLOSED)"]
     P4 --> P5["aml-dev-phase5: phase5/ EXP-06b Oro & QAT-P5-REANCHOR (12-15, CLOSED)"]
+    P3 --> MG["main: merge aml-dev Phases 3-5, refreshed figures & synced docs (12-16)"]
+    P5 --> MG
 ```
 
 | Branch | Date Range | Commits | Status | Primary Scope | Key Milestone |
@@ -60,9 +62,9 @@ flowchart LR
 | `aml-tests` | `2026-11-28` .. `2026-12-05` | `6f54668` .. `79133fd` ($23$) | Standalone R&D branch (unmerged) | `referencias/` | Hardware laws (`ReLU` vs `Clip` LUTs), `.espdl` OLS predictor ($\text{MAE}=0.149\text{ KiB}$), Micro-NAS, CLE, PoT-QAT prototype |
 | `aml-dev` (pre-Phase 2) | `2026-11-30` .. `2026-12-05` | `90f9539` .. `41a1c0c` ($11$) | Merged to `main` (`f584ae6`) | Root notebooks + `experimentos/` + `docs/` | Automated Optuna ONNX search (`t010` at `score 0.0732`, `t029` at `score 0.0661`) |
 | `aml-dev-phase2` *(merged into `aml-dev`)* | `2026-12-06` .. `2026-12-08` | `cac0bee` .. `6791d3f` ($19$) | Merged into `aml-dev` and `main` | `phase2/`, `docs/`, `entregables_finales/` | Clean `phase2/` framework, Waves 1--3 (`EXP-01..06`), `bronce/plata/oro` `10/10` test deliverables |
-| `aml-dev` (Phase 3) | `2026-12-10` .. `2026-12-15` | `3bcdac8` .. `d81110b` ($10$) + docs/notebooks | Active branch (unmerged to `main`) | `phase3/`, `notebooks/entrenamiento_phase3_colab.ipynb`, `experimentos/` | $350$-ep `CutMix`/`TrivialAugment`/annealing, PoT-QAT v2, first $350$-ep run ($61.90\%$), transfer-gap diagnosis |
-| `aml-dev-phase4` | `2026-12-13` .. `2026-12-15` | `56e591c` .. `95b5c03` ($17$) | **CLOSED (Merged into `aml-dev`, promoted `plata.onnx`)** | `phase4/`, `notebooks/entrenamiento_phase4_colab.ipynb`, `tests/`, `entregables_finales/plata.*` | `exp01_c3_96` hits **$65.46\%$ `val` / $63.85\%$ `test` `int8` (`score 0.05346`, promoted `plata.onnx`)**; `~50k` ceiling mapped (`c3_80`, `c2_64_c3_92`, `c2_76_c3_84_reglite`) |
-| `aml-dev-phase5` | `2026-12-15` | `2dbd284` .. `cfcc115` | **CLOSED (Merged into `aml-dev`, promoted `oro.onnx`)** | `phase5/`, `notebooks/entrenamiento_phase5_colab.ipynb`, `experimentos/`, `tests/`, `entregables_finales/oro.*` | `EXP-06b` (`QAT-P5-REANCHOR`) hits **$61.85\%$ `val` / $60.70\%$ `test` `int8` (`score 0.04036`, `+1.90 pp` over `EXP-06a`, promoted `oro.onnx`)** |
+| `aml-dev` (Phase 3) | `2026-12-10` .. `2026-12-15` | `3bcdac8` .. `d81110b` ($10$) + docs/notebooks | **Merged into `main` (`2026-12-16`)** | `phase3/`, `notebooks/entrenamiento_phase3_colab.ipynb`, `experimentos/` | $350$-ep `CutMix`/`TrivialAugment`/annealing, PoT-QAT v2, first $350$-ep run ($61.90\%$), transfer-gap diagnosis |
+| `aml-dev-phase4` | `2026-12-13` .. `2026-12-15` | `56e591c` .. `95b5c03` ($17$) | **CLOSED (Merged into `aml-dev` -> `main`)** | `phase4/`, `notebooks/entrenamiento_phase4_colab.ipynb`, `tests/`, `entregables_finales/plata.*` | `exp01_c3_96` hits **$65.46\%$ `val` / $63.85\%$ `test` `int8` (`score 0.05346`, promoted `plata.onnx`)**; `~50k` ceiling mapped (`c3_80`, `c2_64_c3_92`, `c2_76_c3_84_reglite`) |
+| `aml-dev-phase5` | `2026-12-15` | `2dbd284` .. `cfcc115` | **CLOSED (Merged into `aml-dev` -> `main`)** | `phase5/`, `notebooks/entrenamiento_phase5_colab.ipynb`, `experimentos/`, `tests/`, `entregables_finales/oro.*` | `EXP-06b` (`QAT-P5-REANCHOR`) hits **$61.85\%$ `val` / $60.70\%$ `test` `int8` (`score 0.04036`, `+1.90 pp` over `EXP-06a`, promoted `oro.onnx`)** |
 
 ---
 
@@ -204,10 +206,11 @@ Branched from `aml-dev-phase4` (`95b5c03`) to upgrade the **Oro** deliverable (`
 
 ---
 
-## 5. Current Codebase Map (`aml-dev-phase5` — Phase 5 Closed)
+## 5. Current Codebase Map (`main` — Post-Phase 5 Merge)
 
 - `phase2/`: Frozen Wave 1--3 architecture, pruner, CLE/PoT-QAT v1, and runner (`models.py`, `screen_arch.py`, `eval_val.py`, `trainer.py`, `quant_hardening.py`, `pruning.py`, `run_exp.py`, `ledger.py`, `test_phase2_pipeline.py`). Reused by `phase4/` and `phase5/` for `ConfigurableNet` / `fuse_model` / `apply_cle_auto` / `screen_pytorch_module`.
-- `phase4/`: Frozen Phase 4 pipeline (`95b5c03`, untouched during Phase 5 closure):
+- `phase3/`: First $350$-epoch pipeline iteration (`splits.py`, `trainer.py`, `quant_hardening.py`, `diag_qat_transfer.py`, `eval_val.py`, `colab_runner.py`).
+- `phase4/`: Frozen Phase 4 pipeline (`95b5c03`, plus regenerated Phase 5 plots in `plot_deliverables.py`):
   - `splits.py`: Rule-1 zero-leakage loader (`train` $45\text{K}$, `val[:512]`, `val[512:]`).
   - `trainer.py`: `CutMix` + `TrivialAugment` + `reflect` pad + `anneal_epochs` + `best_stop_acc` early stopping + `wd_fc_mult`/`wd_dw_mult` param partitioning.
   - `quant_hardening.py`: `PoTQuant*` + aux pre-GAP/pre-Add wrappers, exact Epoch-0 `esp-ppq`/KL calibration, single-stage frozen `PoT-QAT v3`, `quiet_esp_ppq_io`, `unwrap_pot_qat`.
@@ -222,7 +225,8 @@ Branched from `aml-dev-phase4` (`95b5c03`) to upgrade the **Oro** deliverable (`
 - `notebooks/` & `experimentos/`: Clean Colab templates and canonical executed runs (`01_entrenamiento_phase3_colab.ipynb`, `01_entrenamiento_phase4_colab.ipynb`, `01_entrenamiento_phase5_colab.ipynb`).
 - `tests/`, `phase4/test_phase4_pipeline.py` & `tests/test_phase5_oro_parity.py`: Deterministic CPU unit and regression suites.
 - `docs/`: `PHASE5_RESULTS_AND_CONCLUSIONS.md`, `PHASE4_RESULTS_AND_CONCLUSIONS.md`, `PHASE3_RESULTS_AND_CONCLUSIONS.md`, `PHASE2_RESULTS_AND_CONCLUSIONS.md`, `DEVELOPMENT_CHRONOLOGY.md`.
-- `entregables_finales/`: Frozen deliverables (`bronce.*`, `plata.*`, `oro.*` + official JSON audits).
+- `figures/`: Refreshed `confusion_{bronce,plata,oro,comparativa_ganadores}.png`, `confusion_metrics_ganadores.json`, `pareto_mejora_incremental.png` (updated through Phase 5), and 3-stage `pareto_parciales_vs_finales.png`.
+- `entregables_finales/`: Frozen deliverables (`bronce.*`, `plata.*`, `oro.*`, official JSON audits, `comparativa_fase_2_vs_entregas_parciales.md`, and `comparativa_entregas_finales_vs_fase_2.md`).
 
 ---
 
@@ -233,5 +237,7 @@ Branched from `aml-dev-phase4` (`95b5c03`) to upgrade the **Oro** deliverable (`
 2. **Phase 5 Closed (`82f1e6a`):**
    - Audited `exp06b_p5_long350.onnx` (`8a3ddc65...`, `QAT-P5-REANCHOR_ep19_ema`, `61.85%` `val[512:]`) once on official CPU `test` via `phase5/promote_oro.py`: **`60.70%` `test` `int8`** (`58.63%` FP32, `63,552 B` / `62.06 KiB`, `15.0 KiB` SRAM, `1,927,520` MACs, `score = 0.04036`, `Oro`, `compite = False`, `+1.90 pp` over Phase 2 `oro.onnx`) and promoted to `entregables_finales/oro.*`.
    - Verified strict three-deliverable SHA-256 uniqueness across all final models (`.onnx` / `.espdl`): `bronce` (`268c8a32...` / `1ef97f60...`), `plata` (`aeac4867...` / `3357362f...`), and `oro` (`8a3ddc65...` / `d1c81acc...`).
-3. **Documentation & Visualization Sync (No Further Training Needed):**
-   - Updated `docs/PHASE5_RESULTS_AND_CONCLUSIONS.md`, `docs/DEVELOPMENT_CHRONOLOGY.md`, `docs/PHASE4_RESULTS_AND_CONCLUSIONS.md`, and `README.md` to reflect the promoted Phase 5 `oro.onnx` (`60.70%` `test`, `score = 0.04036`) prior to pushing `aml-dev-phase5`. Only optional regeneration of `figures/pareto_mejora_incremental.png` remains if an updated Oro marker is desired.
+3. **Merge to `main`, Figure Refresh & Documentation Sync (`2026-12-16`):**
+   - Merged `aml-dev` (Phases 3–5, `plata.onnx` and `oro.onnx` promotions) into `main`, preserving `main`'s layout cleanup (`docs/ENUNCIADO.md` removed in favor of `referencias/ENUNCIADO.md`).
+   - Updated `phase4/plot_deliverables.py` and regenerated all deliverable confusion matrices (`figures/confusion_{bronce,plata,oro,comparativa_ganadores}.png`, `figures/confusion_metrics_ganadores.json`) alongside `figures/pareto_mejora_incremental.png` and `figures/pareto_parciales_vs_finales.png` to reflect `bronce.onnx` (`EXP-02a`, `63.57%`), `plata.onnx` (`EXP-01-c3_96`, `63.85%`), and `oro.onnx` (`EXP-06b`, `60.70%`).
+   - Synchronized `README.md`, `docs/PHASE4_RESULTS_AND_CONCLUSIONS.md`, `docs/PHASE5_RESULTS_AND_CONCLUSIONS.md`, `docs/DEVELOPMENT_CHRONOLOGY.md`, and `entregables_finales/comparativa_entregas_finales_vs_fase_2.md` with the refreshed figures and confusion metrics.
