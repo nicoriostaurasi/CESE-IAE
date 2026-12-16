@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import random
 import sys
 import time
 from pathlib import Path
@@ -38,9 +39,40 @@ from phase4.trainer import (
     iter_train_batches,
     lr_at_epoch,
     make_aug_generator,
-    restore_rng_state,
     set_all_seeds,
 )
+
+
+def safe_np_state_from_dict(d: dict[str, Any]) -> tuple:
+    """Converts a serialized numpy RandomState dict safely even when keys are on CUDA."""
+    raw_keys = d["keys"]
+    if isinstance(raw_keys, torch.Tensor) or (hasattr(raw_keys, "detach") and hasattr(raw_keys, "cpu")):
+        keys_np = raw_keys.detach().cpu().numpy().astype(np.uint32)
+    else:
+        keys_np = np.asarray(raw_keys, dtype=np.uint32)
+    return (str(d["alg"]), keys_np, int(d["pos"]), int(d["has_gauss"]), float(d["cached"]))
+
+
+def safe_restore_rng_state(
+    state: dict[str, Any],
+    gen: torch.Generator | None,
+    np_rng: np.random.RandomState | None,
+    dev: str,
+) -> None:
+    """Restores RNG states safely regardless of whether serialized tensors live on CPU or CUDA."""
+    torch.set_rng_state(state["torch"].detach().cpu())
+    if dev.startswith("cuda") and torch.cuda.is_available() and state.get("cuda"):
+        torch.cuda.set_rng_state_all([t.detach().cpu() for t in state["cuda"]])
+    np.random.set_state(safe_np_state_from_dict(state["numpy"]))
+    py = state["random"]
+    random.setstate((py["version"], tuple(py["internal"]), py["gauss"]))
+    if gen is not None and "aug_generator" in state:
+        aug_state = state["aug_generator"].detach().cpu()
+        src_dev = state.get("aug_generator_device")
+        if aug_state.numel() == gen.get_state().numel() and (src_dev in (None, gen.device.type)):
+            gen.set_state(aug_state)
+    if np_rng is not None and "aug_numpy" in state:
+        np_rng.set_state(safe_np_state_from_dict(state["aug_numpy"]))
 
 
 def logit_std_dkd_loss(
@@ -281,7 +313,7 @@ def train_student_distill(
         if use_amp and ck.get("scaler"):
             scaler.load_state_dict(ck["scaler"])
         if ck.get("rng"):
-            restore_rng_state(ck["rng"], aug_gen, np_rng, dev)
+            safe_restore_rng_state(ck["rng"], aug_gen, np_rng, dev)
         start_ep = int(ck.get("epoch", 0)) + 1
         best_main_acc = float(ck.get("best_main_acc", -1.0))
         best_main_ep = int(ck.get("best_main_ep", 0))

@@ -35,9 +35,9 @@ from phase4.trainer import (
     iter_train_batches,
     lr_at_epoch,
     make_aug_generator,
-    restore_rng_state,
     set_all_seeds,
 )
+from phase6.distill_trainer import safe_restore_rng_state
 
 
 class _WRNBasicBlock(nn.Module):
@@ -257,7 +257,7 @@ def train_or_load_teacher(
         if use_amp and ck.get("scaler"):
             scaler.load_state_dict(ck["scaler"])
         if ck.get("rng"):
-            restore_rng_state(ck["rng"], aug_gen, np_rng, dev)
+            safe_restore_rng_state(ck["rng"], aug_gen, np_rng, dev)
         start_ep = int(ck.get("epoch", 0)) + 1
         best_acc = float(ck.get("best_val_ema", -1.0))
         best_ep = int(ck.get("best_epoch", 0))

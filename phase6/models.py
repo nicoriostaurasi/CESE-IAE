@@ -22,7 +22,7 @@ for _p in (str(REFERENCIAS_DIR), str(REPO_ROOT)):
         sys.path.insert(0, _p)
 
 import evaluar
-from phase2.models import _fold_conv_bn_weights, conv_bn_act, export_onnx_safe
+from phase2.models import conv_bn_act, export_onnx_safe
 from phase2.screen_arch import screen_onnx_model
 from phase5.quant_hardening import quiet_esp_ppq_io
 
@@ -82,7 +82,7 @@ class FusedConvBNReLU(nn.Module):
         return self.act(self.bn(self.conv(x)))
 
     def to_exported_seq(self) -> nn.Sequential:
-        w_f, b_f = _fold_conv_bn_weights(self.conv, self.bn)
+        w_f, b_f = _fold_conv_bn_fp64(self.conv, self.bn)
         conv = _clone_conv_with_weights(
             self.conv.in_channels,
             self.conv.out_channels,
@@ -322,7 +322,7 @@ class Phase6FusedNet(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.fc(self.flatten(self.pool(self.features(x))))
 
-    def fuse_for_export(self, verify: bool = False, tol: float = 1e-5) -> "Phase6FusedNet":
+    def fuse_for_export(self, verify: bool = False, tol: float = 1e-4, rel_tol: float = 1e-4) -> "Phase6FusedNet":
         was_training = self.training
         self.eval()
         mods: list[nn.Module] = []
@@ -333,28 +333,57 @@ class Phase6FusedNet(nn.Module):
                 mods.append(copy.deepcopy(m))
         exported = Phase6FusedNet(nn.Sequential(*mods), copy.deepcopy(self.fc), cfg=self.cfg).eval()
         if verify:
-            diff = _verify_equivalence(self, exported, tol=tol)
-            if diff >= tol:
-                raise AssertionError(f"QAT->Export fusion diff {diff:.3e} >= tol {tol:.3e}")
+            _verify_equivalence(self, exported, tol=tol, rel_tol=rel_tol)
         if was_training:
             self.train()
         return exported
 
 
 @torch.no_grad()
-def _verify_equivalence(m_before: nn.Module, m_after: nn.Module, tol: float = 1e-5) -> float:
-    m_before.eval()
-    m_after.eval()
-    p = next(m_before.parameters(), None)
-    dev = p.device if p is not None else torch.device("cpu")
-    dt = p.dtype if p is not None else torch.float32
+def verify_algebraic_fusion_fp64(
+    m_before: "Phase6StudentNet",
+    *,
+    rel_tol: float = 1e-10,
+) -> tuple[float, float]:
+    """Verifies exact algebraic branch+BN folding on CPU in float64 (invariant to TF32)."""
+    net64 = copy.deepcopy(m_before).cpu().to(torch.float64).eval()
+    exp64 = net64.fuse_for_export(verify=False).cpu().to(torch.float64).eval()
     g = torch.Generator(device="cpu").manual_seed(0)
-    x = torch.randn(4, 3, 32, 32, generator=g).to(device=dev, dtype=dt)
-    y0 = m_before(x)
-    y1 = m_after(x)
+    x = torch.randn(4, 3, 32, 32, generator=g, dtype=torch.float64)
+    y0 = net64(x)
+    y1 = exp64(x)
+    abs_diff = float((y0 - y1).abs().max().item())
+    y_scale = max(float(y0.abs().max().item()), 1.0)
+    rel_diff = abs_diff / y_scale
+    if rel_diff >= rel_tol:
+        raise AssertionError(
+            f"FP64 algebraic fusion check failed: rel_diff={rel_diff:.3e} >= {rel_tol:.3e} (abs={abs_diff:.3e})"
+        )
+    return abs_diff, rel_diff
+
+
+@torch.no_grad()
+def _verify_equivalence(
+    m_before: nn.Module,
+    m_after: nn.Module,
+    tol: float = 1e-4,
+    rel_tol: float = 1e-4,
+) -> float:
+    """Evaluates fusion equivalence on CPU in pure float32 (avoiding CUDA TF32 drift)."""
+    b_cpu = copy.deepcopy(m_before).cpu().to(torch.float32).eval()
+    a_cpu = copy.deepcopy(m_after).cpu().to(torch.float32).eval()
+    g = torch.Generator(device="cpu").manual_seed(0)
+    x = torch.randn(4, 3, 32, 32, generator=g, dtype=torch.float32)
+    y0 = b_cpu(x)
+    y1 = a_cpu(x)
     diff = float((y0 - y1).abs().max().item())
-    if diff >= tol:
-        raise AssertionError(f"Fusion verification failed: max_abs_diff={diff:.3e} >= {tol:.3e}")
+    y_scale = max(float(y0.abs().max().item()), 1.0)
+    eff_tol = max(float(tol), float(rel_tol) * y_scale)
+    if diff >= eff_tol:
+        raise AssertionError(
+            f"Fusion verification failed: max_abs_diff={diff:.3e} >= eff_tol={eff_tol:.3e} "
+            f"(y_scale={y_scale:.2f}, rel_diff={diff / y_scale:.3e})"
+        )
     return diff
 
 
@@ -404,7 +433,7 @@ class Phase6StudentNet(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.fc(self.flatten(self.pool(self.features(x))))
 
-    def fuse_for_qat(self, verify: bool = True, tol: float = 1e-5) -> Phase6FusedNet:
+    def fuse_for_qat(self, verify: bool = True, tol: float = 1e-4, rel_tol: float = 1e-4) -> Phase6FusedNet:
         was_training = self.training
         self.eval()
         mods: list[nn.Module] = []
@@ -418,12 +447,13 @@ class Phase6StudentNet(nn.Module):
                 mods.append(copy.deepcopy(m))
         fused = Phase6FusedNet(nn.Sequential(*mods), copy.deepcopy(self.fc), cfg=self.cfg).eval()
         if verify:
-            _verify_equivalence(self, fused, tol=tol)
+            verify_algebraic_fusion_fp64(self)
+            _verify_equivalence(self, fused, tol=tol, rel_tol=rel_tol)
         if was_training:
             self.train()
         return fused
 
-    def fuse_for_export(self, verify: bool = True, tol: float = 1e-5) -> Phase6FusedNet:
+    def fuse_for_export(self, verify: bool = True, tol: float = 1e-4, rel_tol: float = 1e-4) -> Phase6FusedNet:
         was_training = self.training
         self.eval()
         mods: list[nn.Module] = []
@@ -437,7 +467,8 @@ class Phase6StudentNet(nn.Module):
                 mods.append(copy.deepcopy(m))
         exported = Phase6FusedNet(nn.Sequential(*mods), copy.deepcopy(self.fc), cfg=self.cfg).eval()
         if verify:
-            _verify_equivalence(self, exported, tol=tol)
+            verify_algebraic_fusion_fp64(self)
+            _verify_equivalence(self, exported, tol=tol, rel_tol=rel_tol)
         if was_training:
             self.train()
         return exported

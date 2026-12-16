@@ -133,7 +133,7 @@ def run_tournament(
 
 
 def run_long_and_qat(
-    teacher_model: torch.nn.Module,
+    teacher_model: torch.nn.Module | None,
     selected_candidates: list[str],
     run_dir: Path | str,
     x_train_u8: torch.Tensor,
@@ -146,6 +146,15 @@ def run_long_and_qat(
     qat_epochs: int = 25,
     bn_freeze_epoch: int = 19,
     bs: int = 128,
+    qat_lr: float = 5e-5,
+    qat_eta_min: float = 1e-6,
+    qat_warmup_epochs: int = 3,
+    self_kd_alpha: float = 0.80,
+    kure_lambda_qat: float = 0.0,
+    scale_anchor_source: str = "ptq0_cle",
+    enable_reanchor: bool = True,
+    reanchor_epochs: int = 20,
+    reanchor_lr: float = 3e-5,
     use_sam_anneal: bool = False,
     use_sam_qat: bool = False,
     seed: int = 42,
@@ -156,7 +165,7 @@ def run_long_and_qat(
     device: str | None = None,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Runs 360+25 distillation and PoT-QAT v3 on the selected tournament winners."""
+    """Runs 360+25 distillation, dual PTQ-0 (CLE) selection, and post-CLE PoT-QAT v3 on selected candidates."""
     emit = log or (lambda msg: print(msg, flush=True))
     l_dir = Path(run_dir) / "long_runs"
     l_dir.mkdir(parents=True, exist_ok=True)
@@ -169,7 +178,8 @@ def run_long_and_qat(
         run_name = f"p6_{name.lower().replace('-', '_')}"
         sum_p = c_dir / f"{run_name}_summary.json"
         final_ox = c_dir / f"{run_name}.onnx"
-        promoted_ckpt = c_dir / f"{run_name}.best_annealed_ema.pth"
+        main_ckpt = c_dir / f"{run_name}.best_main_ema.pth"
+        anneal_ckpt = c_dir / f"{run_name}.best_annealed_ema.pth"
 
         if (
             resume in (True, "auto")
@@ -187,30 +197,45 @@ def run_long_and_qat(
 
         student = Phase6StudentNet(cfg)
         ckpt_file = c_dir / f"{run_name}.student.ckpt.pth"
+        has_fp32_ckpt = main_ckpt.is_file() or anneal_ckpt.is_file()
+        ck: dict[str, Any] = {}
         already_trained = False
-        if resume in (True, "auto") and ckpt_file.is_file():
+        if bool(force_rerun_qat) and has_fp32_ckpt:
+            already_trained = True
+            if ckpt_file.is_file():
+                ck = torch.load(ckpt_file, map_location="cpu", weights_only=True)
+        elif resume in (True, "auto") and ckpt_file.is_file() and has_fp32_ckpt:
             ck = torch.load(ckpt_file, map_location="cpu", weights_only=True)
             already_trained = (
                 bool(ck.get("done"))
                 and int(ck.get("main_epochs", -1)) == int(main_epochs)
                 and int(ck.get("anneal_epochs", -1)) == int(anneal_epochs)
-                and (promoted_ckpt.is_file() or (c_dir / f"{run_name}.best_main_ema.pth").is_file())
             )
 
+        fp32_candidates: dict[str, Phase6StudentNet] = {}
         if already_trained:
-            load_p = promoted_ckpt if promoted_ckpt.is_file() else (c_dir / f"{run_name}.best_main_ema.pth")
-            bck = torch.load(load_p, map_location="cpu", weights_only=True)
-            student.load_state_dict(bck["state_dict"])
-            student.eval()
+            for st_key, st_path in (("main", main_ckpt), ("anneal", anneal_ckpt)):
+                if st_path.is_file():
+                    bck = torch.load(st_path, map_location="cpu", weights_only=True)
+                    m_cand = Phase6StudentNet(cfg)
+                    m_cand.load_state_dict(bck["state_dict"])
+                    m_cand.eval()
+                    fp32_candidates[st_key] = m_cand
+            student = fp32_candidates.get("anneal") or fp32_candidates["main"]
             tr_info = {
                 "best_main_acc": float(ck.get("best_main_acc", 0.0)),
                 "best_main_ep": int(ck.get("best_main_ep", 0)),
                 "best_anneal_acc": float(ck.get("best_anneal_acc", 0.0)),
                 "best_anneal_ep": int(ck.get("best_anneal_ep", 0)),
-                "promoted_val_ema": float(bck.get("best_val_ema", 0.0)),
+                "loaded_stages": list(fp32_candidates.keys()),
             }
-            emit(f"[Long:{name}] Loaded cached FP32 ({load_p.name}, EMA={tr_info['promoted_val_ema']:.2%}); running PoT-QAT v3.")
+            emit(
+                f"[Long:{name}] Loaded cached FP32 stages {list(fp32_candidates.keys())} "
+                f"(skipping FP32 training); running post-CLE PoT-QAT v3."
+            )
         else:
+            if teacher_model is None:
+                raise RuntimeError(f"Missing cached FP32 checkpoint for {name} and teacher_model is None.")
             student, tr_info = train_student_distill(
                 student,
                 teacher_model,
@@ -240,6 +265,15 @@ def run_long_and_qat(
                 device=device,
                 log=emit,
             )
+            for st_key, st_path in (("main", main_ckpt), ("anneal", anneal_ckpt)):
+                if st_path.is_file():
+                    bck = torch.load(st_path, map_location="cpu", weights_only=True)
+                    m_cand = Phase6StudentNet(cfg)
+                    m_cand.load_state_dict(bck["state_dict"])
+                    m_cand.eval()
+                    fp32_candidates[st_key] = m_cand
+            if not fp32_candidates:
+                fp32_candidates["selected"] = student
 
         q_sum = run_phase6_ptq_and_qat_v3(
             student,
@@ -250,13 +284,19 @@ def run_long_and_qat(
             y_train[:max_train] if max_train is not None else y_train,
             x_val_u8,
             y_val,
+            fp32_candidates=fp32_candidates,
             qat_epochs=qat_epochs,
             bn_freeze_epoch=bn_freeze_epoch,
             bs=bs,
-            qat_lr=1e-4,
-            qat_eta_min=1e-6,
-            qat_warmup_epochs=3,
-            kure_lambda=2e-4,
+            qat_lr=qat_lr,
+            qat_eta_min=qat_eta_min,
+            qat_warmup_epochs=qat_warmup_epochs,
+            self_kd_alpha=self_kd_alpha,
+            kure_lambda=kure_lambda_qat,
+            scale_anchor_source=scale_anchor_source,
+            enable_reanchor=enable_reanchor,
+            reanchor_epochs=reanchor_epochs,
+            reanchor_lr=reanchor_lr,
             use_sam=use_sam_qat,
             seed=seed,
             eval_n_val=eval_n_val,

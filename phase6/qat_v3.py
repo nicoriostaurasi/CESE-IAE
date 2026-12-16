@@ -1,4 +1,4 @@
-"""Simulated BN-Folding PoT-QAT v3 with train[:512] KL-4096 anchor for Phase 6."""
+"""Post-CLE PoT-QAT v3 (frozen esp-ppq scales, Epoch-0 parity guard, Top-K & REANCHOR) for Phase 6."""
 
 from __future__ import annotations
 
@@ -33,19 +33,31 @@ from phase4.trainer import (
     ModelEMA,
     apply_train_augmentation,
     atomic_write_text,
+    build_param_groups,
+    crop_flip,
     evaluate_torch_acc,
     iter_train_batches,
     lr_at_epoch,
     make_aug_generator,
     set_all_seeds,
 )
-from phase5.diag_qat_transfer import _extract_esp_ppq_tensor_scales, diff_esp_ppq_scale_tables
+from phase5.diag_qat_transfer import diff_esp_ppq_scale_tables
 from phase5.quant_hardening import (
     PoTQuantLinear,
     PoTQuantPool,
     _PoTObserverMixin,
+    _select_qat_candidate,
+    _self_kd_logit_std,
+    _should_replace_best_qat,
+    apply_esp_ppq_scales,
     compute_pot_scale_esp_ppq,
+    configure_deterministic_mode,
+    extract_esp_ppq_scales,
+    iter_pot_observers,
+    kure_loss,
     quiet_esp_ppq_io,
+    unwrap_pot_qat,
+    wrap_pot_qat,
 )
 from phase6.distill_trainer import (
     _sam_perturb_and_restore,
@@ -451,9 +463,369 @@ def run_sim_bn_fold_qat(
     return raw_export, ema_export, info
 
 
+def check_espdl_exponent_safety(scale_json: Path | str) -> dict[str, Any]:
+    """Verifies ESP-DL invariant (output_exponent - input0_exponent - input1_exponent >= 0) across Conv/Gemm ops."""
+    data = json.loads(Path(scale_json).read_text(encoding="utf-8"))
+    configs = data.get("configs", {})
+    values = data.get("values", {})
+    violations: list[dict[str, Any]] = []
+    n_ops = 0
+
+    def _get_exp(tcfg: dict[str, Any]) -> int | None:
+        dom = tcfg.get("dominator", tcfg.get("hash"))
+        if dom is None:
+            return None
+        val = values.get(str(dom), {}).get("exponent")
+        return int(val) if val is not None else None
+
+    for op_name, cfg in configs.items():
+        if not isinstance(cfg, dict) or not op_name.endswith(("/Conv", "/Gemm", "/MatMul")):
+            continue
+        w_keys = [k for k in cfg if k.endswith(".weight")]
+        non_param = [
+            (k, v)
+            for k, v in cfg.items()
+            if isinstance(v, dict) and not (k.endswith(".weight") or k.endswith(".bias"))
+        ]
+        if not w_keys or len(non_param) < 2:
+            continue
+        in_e = _get_exp(non_param[0][1])
+        w_e = _get_exp(cfg[w_keys[0]])
+        out_e = _get_exp(non_param[-1][1])
+        n_ops += 1
+        if in_e is not None and w_e is not None and out_e is not None:
+            margin = out_e - in_e - w_e
+            if margin < 0:
+                violations.append(
+                    {
+                        "op": op_name,
+                        "input0_exponent": in_e,
+                        "input1_exponent": w_e,
+                        "output_exponent": out_e,
+                        "margin": margin,
+                    }
+                )
+
+    return {"safe": len(violations) == 0, "n_ops_checked": n_ops, "violations": violations}
+
+
+def _dedupe_top_k_snapshots(
+    snapshots: list[dict[str, Any]],
+    *,
+    best_epoch: int,
+    best_branch: str,
+    best_acc: float,
+    best_state: dict[str, torch.Tensor],
+    top_k: int = 3,
+    ema_tie_tol: float = 0.0005,
+) -> list[dict[str, Any]]:
+    """Selects overall best + top distinct epoch snapshots for downstream CPU esp-ppq validation."""
+    chosen: list[dict[str, Any]] = []
+    seen_epochs: set[int] = set()
+    if best_epoch > 0:
+        chosen.append(
+            {
+                "tag": f"ep{best_epoch}_{best_branch}",
+                "epoch": int(best_epoch),
+                "branch": best_branch,
+                "fakeq_val": float(best_acc),
+                "state": best_state,
+            }
+        )
+        seen_epochs.add(int(best_epoch))
+
+    ordered = sorted(
+        snapshots,
+        key=lambda s: (
+            round(float(s["fakeq_val"]) / max(ema_tie_tol, 1e-6)) if s["branch"] == "ema" else float(s["fakeq_val"]) / max(ema_tie_tol, 1e-6),
+            1 if s["branch"] == "ema" else 0,
+            float(s["fakeq_val"]),
+            -int(s["epoch"]),
+        ),
+        reverse=True,
+    )
+    for snap in ordered:
+        if len(chosen) >= max(1, int(top_k)):
+            break
+        ep = int(snap["epoch"])
+        if ep in seen_epochs:
+            continue
+        seen_epochs.add(ep)
+        chosen.append(
+            {
+                "tag": f"ep{ep}_{snap['branch']}",
+                "epoch": ep,
+                "branch": snap["branch"],
+                "fakeq_val": float(snap["fakeq_val"]),
+                "state": snap["state"],
+            }
+        )
+    if not chosen:
+        chosen.append(
+            {
+                "tag": f"ep{best_epoch}_{best_branch}",
+                "epoch": int(best_epoch),
+                "branch": best_branch,
+                "fakeq_val": float(best_acc),
+                "state": best_state,
+            }
+        )
+    return chosen
+
+
+def run_post_cle_pot_qat_v3(
+    exp_cle: Phase6FusedNet,
+    x_train_norm: torch.Tensor,
+    y_train: torch.Tensor,
+    x_val_eval: torch.Tensor,
+    y_val_eval: torch.Tensor,
+    *,
+    anchor_json: Path,
+    ptq0_cle_val: float,
+    epochs: int = 25,
+    bs: int = 128,
+    lr: float = 5e-5,
+    eta_min: float = 1e-6,
+    warmup_epochs: int = 3,
+    weight_decay: float = 1e-4,
+    self_kd_alpha: float = 0.80,
+    self_kd_T: float = 3.0,
+    kure_lambda: float = 0.0,
+    act_overflow_lambda: float = 0.0,
+    ema_decay: float = 0.995,
+    top_k: int = 3,
+    ema_tie_tol: float = 0.0005,
+    parity_max_delta: float | None = 0.015,
+    qat_select_best_mode: str = "max_raw_ema",
+    stage_label: str = "post_cle",
+    seed: int = 42,
+    device: str | None = None,
+    log: Callable[[str], None] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Runs single-stage frozen-scale PoT-QAT v3 strictly on an already-fused & CLE'd model."""
+    del act_overflow_lambda  # Frozen at 0.0 per verified Phase 4/5 laws; kept for explicit signature clarity.
+    emit = log or (lambda msg: print(msg, flush=True))
+    dev = device or str(next(exp_cle.parameters()).device)
+    configure_deterministic_mode(seed)
+    set_all_seeds(seed)
+
+    base_fp32 = copy.deepcopy(exp_cle).cpu().eval()
+    qat = wrap_pot_qat(base_fp32, quantize_aux_ops=True, ema_decay=0.99).to(dev)
+    observers = iter_pot_observers(qat)
+    scale_map = extract_esp_ppq_scales(anchor_json)
+    matched = apply_esp_ppq_scales(qat, scale_map)
+    expected = len(observers)
+    if matched != expected:
+        raise RuntimeError(
+            f"[PoT-QAT v3:{stage_label}] Scale map mismatch: matched={matched} != expected={expected} from {anchor_json}"
+        )
+    for obs in observers:
+        obs.freeze_scales = True
+
+    qat.eval()
+    ep0_fakeq = float(evaluate_torch_acc(qat, x_val_eval, y_val_eval))
+    parity_delta_pp = (ep0_fakeq - float(ptq0_cle_val)) * 100.0
+    emit(
+        f"[PoT-QAT v3:{stage_label}] Post-CLE init matched={matched}/{expected} ops | "
+        f"Ep0 FakeQ={ep0_fakeq:.2%} vs PTQ-0(CLE)={ptq0_cle_val:.2%} (delta={parity_delta_pp:+.3f} pp)"
+    )
+    if parity_max_delta is not None and abs(ep0_fakeq - float(ptq0_cle_val)) > float(parity_max_delta):
+        raise RuntimeError(
+            f"[PoT-QAT v3:{stage_label}] Epoch-0 FakeQ parity check FAILED: "
+            f"ep0_fakeq={ep0_fakeq:.4f} vs ptq0_cle={ptq0_cle_val:.4f} "
+            f"(|delta|={abs(parity_delta_pp):.3f} pp > {float(parity_max_delta) * 100.0:.2f} pp)"
+        )
+    if parity_max_delta is None and float(ptq0_cle_val) > 0.25 and ep0_fakeq < max(0.05, float(ptq0_cle_val) - 0.15):
+        raise RuntimeError(
+            f"[PoT-QAT v3:{stage_label}] Severe REANCHOR Epoch-0 collapse: ep0_fakeq={ep0_fakeq:.4f} vs ptq0_cle={ptq0_cle_val:.4f}"
+        )
+
+    ref_fp32 = copy.deepcopy(base_fp32).to(dev).eval()
+    for p in ref_fp32.parameters():
+        p.requires_grad_(False)
+
+    ema = ModelEMA(qat, decay=ema_decay, copy_keys=("act_max", "initialized"))
+    param_groups = build_param_groups(qat, wd=weight_decay, wd_dw_mult=1.0)
+    opt = torch.optim.AdamW(param_groups, lr=lr)
+    gen = make_aug_generator(dev, seed + 707)
+
+    best_acc = ep0_fakeq
+    best_ep = 0
+    best_branch = "ep0"
+    best_state = {k: v.detach().cpu().clone() for k, v in qat.state_dict().items()}
+    snapshots: list[dict[str, Any]] = []
+    history: list[dict[str, Any]] = [
+        {
+            "epoch": 0,
+            "train_loss": None,
+            "lr": 0.0,
+            "val_raw_fakeq": round(ep0_fakeq, 5),
+            "val_ema_fakeq": round(ep0_fakeq, 5),
+        }
+    ]
+
+    t0 = time.perf_counter()
+    for ep in range(1, int(epochs) + 1):
+        cur_lr = lr_at_epoch(ep, epochs=int(epochs), lr=lr, warmup_epochs=warmup_epochs, eta_min=eta_min)
+        for pg in opt.param_groups:
+            pg["lr"] = cur_lr
+
+        qat.train()
+        loss_sum = 0.0
+        n_seen = 0
+        for xb, yb in iter_train_batches(x_train_norm, y_train, bs, gen):
+            xb = crop_flip(xb, gen, pad=4, padding_mode="reflect")
+            s_out = qat(xb)
+            with torch.no_grad():
+                f_out = ref_fp32(xb)
+            loss = _self_kd_logit_std(s_out, f_out, yb, alpha=self_kd_alpha, T=self_kd_T)
+            if kure_lambda > 0.0:
+                loss = loss + float(kure_lambda) * kure_loss(qat)
+
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(qat.parameters(), 5.0)
+            opt.step()
+            ema.update(qat)
+            loss_sum += float(loss.detach().item()) * xb.size(0)
+            n_seen += xb.size(0)
+
+        qat.eval()
+        raw_acc = float(evaluate_torch_acc(qat, x_val_eval, y_val_eval))
+        ema_acc = float(evaluate_torch_acc(ema.ema, x_val_eval, y_val_eval))
+        avg_loss = loss_sum / max(1, n_seen)
+        history.append(
+            {
+                "epoch": ep,
+                "train_loss": round(avg_loss, 5),
+                "lr": round(cur_lr, 8),
+                "val_raw_fakeq": round(raw_acc, 5),
+                "val_ema_fakeq": round(ema_acc, 5),
+            }
+        )
+
+        cand_acc, cand_branch, cand_src = _select_qat_candidate(
+            qat, ema.ema, raw_acc, ema_acc, qat_select_best_mode, ema_tie_tol=ema_tie_tol
+        )
+        snapshots.append(
+            {
+                "epoch": ep,
+                "branch": cand_branch,
+                "fakeq_val": float(cand_acc),
+                "state": {k: v.detach().cpu().clone() for k, v in cand_src.state_dict().items()},
+            }
+        )
+        if _should_replace_best_qat(
+            cand_acc, cand_branch, best_acc, best_branch, qat_select_best_mode, ema_tie_tol=ema_tie_tol
+        ):
+            best_acc = float(cand_acc)
+            best_ep = ep
+            best_branch = cand_branch
+            best_state = {k: v.detach().cpu().clone() for k, v in cand_src.state_dict().items()}
+
+        if ep % 5 == 0 or ep == 1 or ep == int(epochs):
+            emit(
+                f"[PoT-QAT v3:{stage_label}] ep {ep:2d}/{epochs} loss={avg_loss:.4f} lr={cur_lr:.2e} | "
+                f"FakeQ raw={raw_acc:.2%} ema={ema_acc:.2%} (best={best_acc:.2%}@{best_ep}:{best_branch}) | "
+                f"{time.perf_counter()-t0:.0f}s"
+            )
+
+    chosen = _dedupe_top_k_snapshots(
+        snapshots,
+        best_epoch=best_ep,
+        best_branch=best_branch,
+        best_acc=best_acc,
+        best_state=best_state,
+        top_k=top_k,
+        ema_tie_tol=ema_tie_tol,
+    )
+
+    x_va_cpu = x_val_eval.detach().cpu()
+    y_va_cpu = y_val_eval.detach().cpu()
+    candidates_out: list[dict[str, Any]] = []
+    q_template = copy.deepcopy(qat).cpu().eval()
+    for item in chosen:
+        q_template.load_state_dict(item["state"], strict=True)
+        q_template.eval()
+        unwrapped = unwrap_pot_qat(q_template)
+        unwrapped_fp32_val = float(evaluate_torch_acc(unwrapped, x_va_cpu, y_va_cpu))
+        candidates_out.append(
+            {
+                "tag": item["tag"],
+                "epoch": int(item["epoch"]),
+                "branch": item["branch"],
+                "fakeq_val": float(item["fakeq_val"]),
+                "unwrapped_fp32_val": unwrapped_fp32_val,
+                "model": unwrapped,
+            }
+        )
+
+    info = {
+        "stage_label": stage_label,
+        "matched_ops": matched,
+        "expected_ops": expected,
+        "epoch0_fakeq_val": ep0_fakeq,
+        "ptq0_cle_val": float(ptq0_cle_val),
+        "parity_delta_pp": round(parity_delta_pp, 4),
+        "best_fakeq_val": best_acc,
+        "best_epoch": int(best_ep),
+        "best_branch": best_branch,
+        "top_k_meta": [
+            {k: v for k, v in c.items() if k != "model"}
+            for c in candidates_out
+        ],
+        "history": history,
+    }
+    return candidates_out, info
+
+
+def _eval_and_record_cpu_candidate(
+    model: nn.Module,
+    *,
+    label: str,
+    slug: str,
+    rdir: Path,
+    run_name: str,
+    eval_n_val: int | None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    ox_p = rdir / f"{run_name}_{slug}.onnx"
+    ev_p = rdir / f"{run_name}_{slug}.eval.json"
+    esp_p = rdir / f"{run_name}_{slug}.espdl"
+    export_onnx_safe(copy.deepcopy(model).cpu().eval(), ox_p)
+    ev = run_eval_val_subprocess(ox_p, ev_p, espdl_path=esp_p, device="cpu", n_val=eval_n_val)
+    sc_p = esp_p.with_suffix(".json")
+    exp_safety = check_espdl_exponent_safety(sc_p)
+    row = {
+        "label": label,
+        "slug": slug,
+        "onnx_path": str(ox_p),
+        "espdl_path": str(esp_p),
+        "eval_path": str(ev_p),
+        "json_path": str(sc_p),
+        "acc_int8": float(ev["acc_int8"]),
+        "acc_float": float(ev.get("acc_float", 0.0)),
+        "drop_pp": float(ev.get("drop_fp32_int8_pp", 0.0)),
+        "pesos_bytes": int(ev["pesos_bytes"]),
+        "espdl_kib": float(ev["pesos_kib"]),
+        "peak_sram_kib": float(ev["pico_activaciones_kib"]),
+        "macs": int(ev["macs"]),
+        "macs_m": float(ev["macs_m"]),
+        "score": float(ev["score"]),
+        "niveles": list(ev.get("niveles") or []),
+        "compite": bool(ev.get("compite", False)),
+        "input_scale": read_espdl_input_scale(sc_p),
+        "espdl_exponent_safe": bool(exp_safety["safe"]),
+        "espdl_exponent_violations": exp_safety["violations"],
+    }
+    if extra:
+        row.update(extra)
+    return row
+
+
 def run_phase6_ptq_and_qat_v3(
     student: nn.Module,
-    teacher_model: nn.Module,
+    teacher_model: nn.Module | None,
     run_dir: Path | str,
     run_name: str,
     x_train_u8: torch.Tensor,
@@ -461,122 +833,245 @@ def run_phase6_ptq_and_qat_v3(
     x_val_u8: torch.Tensor,
     y_val: torch.Tensor,
     *,
+    fp32_candidates: dict[str, nn.Module] | None = None,
     qat_epochs: int = 25,
     bn_freeze_epoch: int = 19,
     bs: int = 128,
-    qat_lr: float = 1e-4,
+    qat_lr: float = 5e-5,
     qat_eta_min: float = 1e-6,
     qat_warmup_epochs: int = 3,
-    kure_lambda: float = 2e-4,
+    self_kd_alpha: float = 0.80,
+    self_kd_T: float = 3.0,
+    kure_lambda: float = 0.0,
+    scale_anchor_source: str = "ptq0_cle",
+    parity_max_delta: float = 0.015,
+    top_k: int = 3,
+    ema_tie_tol: float = 0.0005,
+    enable_reanchor: bool = True,
+    reanchor_epochs: int = 20,
+    reanchor_lr: float = 3e-5,
+    reanchor_transfer_drop_pp: float = 0.5,
     use_sam: bool = False,
     seed: int = 42,
     eval_n_val: int | None = None,
     device: str | None = None,
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Runs PTQ-0 A/B (no-CLE vs CLE), Simulated BN-Fold PoT-QAT v3 (raw+ema), and promotes CPU winner."""
+    """Runs dual PTQ-0 (CLE) selection, post-CLE PoT-QAT v3 (Pass 1 + optional REANCHOR), and CPU winner promotion."""
+    del teacher_model, bn_freeze_epoch, use_sam  # Post-CLE PoT-QAT anchors to exp_cle directly with zero BN updates.
     emit = log or (lambda msg: print(msg, flush=True))
     rdir = Path(run_dir)
     rdir.mkdir(parents=True, exist_ok=True)
     dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
 
-    # 1. PTQ-0 A/B (CLE=False vs CLE=True) evaluated on CPU val[512:]
-    exp_no_cle = student.fuse_for_export(verify=True, tol=1e-5)
-    exp_cle, cle_pairs, cle_diff = apply_cle_auto(copy.deepcopy(exp_no_cle), tol=1e-4)
+    # Step A & B: Fuse (float64/CPU float32) -> apply CLE -> evaluate CPU PTQ-0 across available FP32 stages
+    raw_cands = dict(fp32_candidates) if fp32_candidates else {"selected": student}
+    ptq0_rows: list[dict[str, Any]] = []
+    ptq0_models: dict[str, Phase6FusedNet] = {}
+    cle_stats: dict[str, tuple[int, float]] = {}
 
-    candidates_meta: list[tuple[str, Phase6FusedNet]] = [
-        ("PTQ-0 (no-CLE)", exp_no_cle),
-        ("PTQ-0 (CLE)", exp_cle),
-    ]
+    for st_name, cand_mod in raw_cands.items():
+        exp_fused = cand_mod.fuse_for_export(verify=True, tol=1e-4)
+        exp_cle, c_pairs, c_diff = apply_cle_auto(copy.deepcopy(exp_fused), tol=1e-4)
+        if float(c_diff) >= 1e-4:
+            raise AssertionError(f"CLE diff too large for {st_name}: {c_diff:.3e} >= 1e-4")
+        ptq0_models[st_name] = exp_cle
+        cle_stats[st_name] = (int(c_pairs), float(c_diff))
 
-    # 2. Extract KL-4096 scales strictly on train[:512]
+        row = _eval_and_record_cpu_candidate(
+            exp_cle,
+            label=f"PTQ-0 (CLE:{st_name})",
+            slug=f"ptq0_cle_{st_name}",
+            rdir=rdir,
+            run_name=run_name,
+            eval_n_val=eval_n_val,
+            extra={"stage": st_name, "cle_pairs": int(c_pairs), "cle_diff": float(c_diff)},
+        )
+        ptq0_rows.append(row)
+        emit(
+            f"[{run_name}] CPU PTQ-0 (CLE:{st_name:<6}): val[512:] int8={row['acc_int8']:.2%} | "
+            f"FP32={row['acc_float']:.2%} | cle_pairs={c_pairs} diff={c_diff:.2e} | exp_safe={row['espdl_exponent_safe']}"
+        )
+        if not row["espdl_exponent_safe"]:
+            raise RuntimeError(
+                f"[{run_name}] ESP-DL exponent violation on CLE'd PTQ-0 ({st_name}): {row['espdl_exponent_violations']}"
+            )
+
+    best_ptq0 = max(ptq0_rows, key=lambda r: (float(r["acc_int8"]), float(r["acc_float"])))
+    selected_stage = str(best_ptq0["stage"])
+    exp_cle_sel = ptq0_models[selected_stage]
+    cle_pairs, cle_diff = cle_stats[selected_stage]
+    selected_ptq0_json = Path(best_ptq0["json_path"])
+    pre_qat_fp32_val = float(best_ptq0["acc_float"])
+
+    # Prepare normalized GPU/CPU tensors strictly respecting Rule 1 (val[:512] never in xva_eval)
     xtr_norm = datos.normalizar(x_train_u8.to(dev))
     ytr = y_train.to(dev)
     xva_eval = datos.normalizar(x_val_u8[N_CALIB:].to(dev))
     yva_eval = y_val[N_CALIB:].to(dev)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        train_json = extract_train_kl4096_scales(
-            exp_no_cle,
-            datos.normalizar(x_train_u8[:N_CALIB].cpu()),
-            Path(tmp),
-            tag=f"{run_name}_train512",
-        )
-        # Copy scale JSON for persistence/audit
-        saved_train_json = rdir / f"{run_name}_train512_kl4096.json"
-        atomic_write_text(saved_train_json, train_json.read_text(encoding="utf-8"))
+    # Step C: Choose scale anchor (default: selected PTQ-0 CLE JSON for exact 0.00 pp Epoch-0 parity)
+    if scale_anchor_source == "ptq0_cle":
+        anchor_json_p1 = selected_ptq0_json
+    elif scale_anchor_source == "train_kl4096":
+        with tempfile.TemporaryDirectory() as tmp:
+            tr_json = extract_train_kl4096_scales(
+                exp_cle_sel,
+                datos.normalizar(x_train_u8[:N_CALIB].cpu()),
+                Path(tmp),
+                tag=f"{run_name}_cle_train512",
+            )
+            anchor_json_p1 = rdir / f"{run_name}_cle_train512_kl4096.json"
+            atomic_write_text(anchor_json_p1, tr_json.read_text(encoding="utf-8"))
+    else:
+        raise ValueError(f"Unsupported scale_anchor_source={scale_anchor_source!r}")
 
-    # 3. Simulated BN-Folding PoT-QAT v3 from .fuse_for_qat()
-    qat_ready = student.fuse_for_qat(verify=True, tol=1e-5)
-    raw_exp, ema_exp, qat_info = run_sim_bn_fold_qat(
-        qat_ready,
-        teacher_model,
-        exp_no_cle,
+    # Step D & E: Post-CLE PoT-QAT v3 Pass 1 with fail-fast Epoch-0 parity guard
+    pass1_cands, qat_info = run_post_cle_pot_qat_v3(
+        exp_cle_sel,
         xtr_norm,
         ytr,
         xva_eval,
         yva_eval,
-        train_scale_json=saved_train_json,
+        anchor_json=anchor_json_p1,
+        ptq0_cle_val=float(best_ptq0["acc_int8"]),
         epochs=qat_epochs,
-        bn_freeze_epoch=bn_freeze_epoch,
         bs=bs,
         lr=qat_lr,
         eta_min=qat_eta_min,
         warmup_epochs=qat_warmup_epochs,
+        self_kd_alpha=self_kd_alpha,
+        self_kd_T=self_kd_T,
         kure_lambda=kure_lambda,
-        use_sam=use_sam,
+        top_k=top_k,
+        ema_tie_tol=ema_tie_tol,
+        parity_max_delta=parity_max_delta,
+        stage_label="pass1",
         seed=seed,
         device=dev,
         log=emit,
     )
 
-    candidates_meta.extend([("PoT-QAT v3 (raw)", raw_exp), ("PoT-QAT v3 (ema)", ema_exp)])
-    slugs = {
-        "PTQ-0 (no-CLE)": "ptq0_nocle",
-        "PTQ-0 (CLE)": "ptq0_cle",
-        "PoT-QAT v3 (raw)": "qat_v3_raw",
-        "PoT-QAT v3 (ema)": "qat_v3_ema",
-    }
-
-    rows: list[dict[str, Any]] = []
-    for label, mod in candidates_meta:
-        sl = slugs[label]
-        ox_p = rdir / f"{run_name}_{sl}.onnx"
-        ev_p = rdir / f"{run_name}_{sl}.eval.json"
-        esp_p = rdir / f"{run_name}_{sl}.espdl"
-        export_onnx_safe(mod.cpu(), ox_p)
-        ev = run_eval_val_subprocess(ox_p, ev_p, espdl_path=esp_p, device="cpu", n_val=eval_n_val)
-        sc_p = esp_p.with_suffix(".json")
-        in_scale = read_espdl_input_scale(sc_p)
-        rows.append(
+    all_rows: list[dict[str, Any]] = list(ptq0_rows)
+    pass1_rows: list[dict[str, Any]] = []
+    for cand in pass1_cands:
+        sl = f"qat_v3_{cand['tag']}"
+        lbl = f"PoT-QAT v3 ({cand['tag']})"
+        row = _eval_and_record_cpu_candidate(
+            cand["model"],
+            label=lbl,
+            slug=sl,
+            rdir=rdir,
+            run_name=run_name,
+            eval_n_val=eval_n_val,
+            extra={
+                "stage": "qat_pass1",
+                "epoch": cand["epoch"],
+                "branch": cand["branch"],
+                "fakeq_val": cand["fakeq_val"],
+                "unwrapped_fp32_val": cand["unwrapped_fp32_val"],
+            },
+        )
+        sdiff = diff_esp_ppq_scale_tables(anchor_json_p1, Path(row["json_path"]))
+        transfer_gap_pp = (float(row["acc_int8"]) - float(cand["fakeq_val"])) * 100.0
+        e2e_drop_pp = (pre_qat_fp32_val - float(row["acc_int8"])) * 100.0
+        row.update(
             {
-                "label": label,
-                "slug": sl,
-                "onnx_path": str(ox_p),
-                "espdl_path": str(esp_p),
-                "eval_path": str(ev_p),
-                "json_path": str(sc_p),
-                "acc_int8": float(ev["acc_int8"]),
-                "acc_float": float(ev.get("acc_float", 0.0)),
-                "drop_pp": float(ev.get("drop_fp32_int8_pp", 0.0)),
-                "pesos_bytes": int(ev["pesos_bytes"]),
-                "espdl_kib": float(ev["pesos_kib"]),
-                "peak_sram_kib": float(ev["pico_activaciones_kib"]),
-                "macs": int(ev["macs"]),
-                "macs_m": float(ev["macs_m"]),
-                "score": float(ev["score"]),
-                "niveles": list(ev.get("niveles") or []),
-                "compite": bool(ev.get("compite", False)),
-                "input_scale": in_scale,
+                "scale_shifts_vs_anchor": int(sdiff["total_shifts"]),
+                "transfer_gap_pp": round(transfer_gap_pp, 4),
+                "end_to_end_quant_drop_pp": round(e2e_drop_pp, 4),
             }
         )
+        pass1_rows.append(row)
+        all_rows.append(row)
         emit(
-            f"[{run_name}] CPU {label:<17}: val[512:] int8={ev['acc_int8']:.2%} | "
-            f"FP32={ev.get('acc_float', 0.0):.2%} | .espdl={ev['pesos_kib']} KiB | score={ev['score']:.5f}"
+            f"[{run_name}] CPU {lbl:<26}: val[512:] int8={row['acc_int8']:.2%} "
+            f"(FakeQ={cand['fakeq_val']:.2%}, gap={transfer_gap_pp:+.2f} pp, shifts={sdiff['total_shifts']}) | "
+            f"FP32={row['acc_float']:.2%} | score={row['score']:.5f}"
         )
 
-    winner = max(rows, key=lambda r: (float(r["acc_int8"]), float(r["acc_float"])))
-    scale_diff = diff_esp_ppq_scale_tables(Path(rows[0]["json_path"]), Path(winner["json_path"]))
+    best_p1 = max(pass1_rows, key=lambda r: (float(r["acc_int8"]), float(r["acc_float"])))
+    transfer_drop_pp = (float(best_p1["fakeq_val"]) - float(best_p1["acc_int8"])) * 100.0
+    reanchor_triggered = bool(
+        enable_reanchor
+        and (
+            int(best_p1["scale_shifts_vs_anchor"]) > 0
+            or transfer_drop_pp > float(reanchor_transfer_drop_pp)
+        )
+    )
+    reanchor_reason: str | None = None
+    reanchor_info: dict[str, Any] | None = None
+
+    # Step F: Automatic 1-pass dynamic attractor REANCHOR when scales shift or transfer drop exceeds threshold
+    if reanchor_triggered:
+        reanchor_reason = (
+            f"pass1 best={best_p1['slug']} had shifts={best_p1['scale_shifts_vs_anchor']} "
+            f"and FakeQ->CPU drop={transfer_drop_pp:+.2f} pp"
+        )
+        emit(f"[{run_name}] Triggering 1-pass REANCHOR ({reanchor_reason}) from {Path(best_p1['json_path']).name}")
+        reanchor_anchor = Path(best_p1["json_path"])
+        re_cands, reanchor_info = run_post_cle_pot_qat_v3(
+            exp_cle_sel,
+            xtr_norm,
+            ytr,
+            xva_eval,
+            yva_eval,
+            anchor_json=reanchor_anchor,
+            ptq0_cle_val=float(best_ptq0["acc_int8"]),
+            epochs=reanchor_epochs,
+            bs=bs,
+            lr=reanchor_lr,
+            eta_min=qat_eta_min,
+            warmup_epochs=min(3, max(1, int(reanchor_epochs) // 5)),
+            self_kd_alpha=self_kd_alpha,
+            self_kd_T=self_kd_T,
+            kure_lambda=kure_lambda,
+            top_k=top_k,
+            ema_tie_tol=ema_tie_tol,
+            parity_max_delta=None,
+            stage_label="reanchor",
+            seed=seed + 1000,
+            device=dev,
+            log=emit,
+        )
+        for cand in re_cands:
+            sl = f"qat_reanchor_{cand['tag']}"
+            lbl = f"PoT-QAT REANCHOR ({cand['tag']})"
+            row = _eval_and_record_cpu_candidate(
+                cand["model"],
+                label=lbl,
+                slug=sl,
+                rdir=rdir,
+                run_name=run_name,
+                eval_n_val=eval_n_val,
+                extra={
+                    "stage": "qat_reanchor",
+                    "epoch": cand["epoch"],
+                    "branch": cand["branch"],
+                    "fakeq_val": cand["fakeq_val"],
+                    "unwrapped_fp32_val": cand["unwrapped_fp32_val"],
+                },
+            )
+            sdiff = diff_esp_ppq_scale_tables(reanchor_anchor, Path(row["json_path"]))
+            transfer_gap_pp = (float(row["acc_int8"]) - float(cand["fakeq_val"])) * 100.0
+            e2e_drop_pp = (pre_qat_fp32_val - float(row["acc_int8"])) * 100.0
+            row.update(
+                {
+                    "scale_shifts_vs_anchor": int(sdiff["total_shifts"]),
+                    "transfer_gap_pp": round(transfer_gap_pp, 4),
+                    "end_to_end_quant_drop_pp": round(e2e_drop_pp, 4),
+                }
+            )
+            all_rows.append(row)
+            emit(
+                f"[{run_name}] CPU {lbl:<26}: val[512:] int8={row['acc_int8']:.2%} "
+                f"(FakeQ={cand['fakeq_val']:.2%}, gap={transfer_gap_pp:+.2f} pp, anchor_shifts={sdiff['total_shifts']}) | "
+                f"FP32={row['acc_float']:.2%} | score={row['score']:.5f}"
+            )
+
+    safe_pool = [r for r in all_rows if r.get("espdl_exponent_safe", True)] or all_rows
+    winner = max(safe_pool, key=lambda r: (float(r["acc_int8"]), float(r["acc_float"])))
+    scale_diff_vs_ptq0 = diff_esp_ppq_scale_tables(selected_ptq0_json, Path(winner["json_path"]))
 
     final_onnx = rdir / f"{run_name}.onnx"
     final_espdl = rdir / f"{run_name}.espdl"
@@ -591,12 +1086,19 @@ def run_phase6_ptq_and_qat_v3(
 
     summary = {
         "run_name": run_name,
+        "fp32_selection_criterion": "max_ptq0_cle_int8",
+        "selected_fp32_stage": selected_stage,
+        "ptq0_cle_candidates": ptq0_rows,
+        "scale_anchor_source": scale_anchor_source,
         "cle_pairs": int(cle_pairs),
         "cle_diff": float(cle_diff),
+        "espdl_exponent_safe": bool(winner.get("espdl_exponent_safe", True)),
         "winner": winner["label"],
         "winner_slug": winner["slug"],
         "val_int8": winner["acc_int8"],
         "val_fp32": winner["acc_float"],
+        "pre_qat_fp32_val": pre_qat_fp32_val,
+        "end_to_end_quant_drop_pp": round((pre_qat_fp32_val - float(winner["acc_int8"])) * 100.0, 4),
         "espdl_kib": winner["espdl_kib"],
         "pesos_bytes": winner["pesos_bytes"],
         "peak_sram_kib": winner["peak_sram_kib"],
@@ -612,9 +1114,12 @@ def run_phase6_ptq_and_qat_v3(
             and winner["peak_sram_kib"] <= 32.0
             and winner["macs"] <= 30_000_000
         ),
-        "scale_shifts_vs_ptq0_nocle": int(scale_diff["total_shifts"]),
+        "scale_shifts_vs_ptq0_cle": int(scale_diff_vs_ptq0["total_shifts"]),
+        "reanchor_triggered": reanchor_triggered,
+        "reanchor_reason": reanchor_reason,
         "qat_info": qat_info,
-        "candidates": rows,
+        "reanchor_info": reanchor_info,
+        "candidates": all_rows,
         "final_onnx": str(final_onnx),
         "test_split_used": False,
     }
