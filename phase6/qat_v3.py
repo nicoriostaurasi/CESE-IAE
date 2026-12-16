@@ -573,6 +573,26 @@ def _dedupe_top_k_snapshots(
     return chosen
 
 
+def _kl_logit_std_only(
+    s_logits: torch.Tensor,
+    t_logits: torch.Tensor,
+    T: float = 3.0,
+) -> torch.Tensor:
+    """Logit-standardized KL divergence (z-scored per sample) for teacher/self KD during PoT-QAT."""
+    s_f = s_logits.float()
+    t_f = t_logits.float()
+    s_z = (s_f - s_f.mean(dim=1, keepdim=True)) / (s_f.std(dim=1, keepdim=True) + 1e-6)
+    t_z = (t_f - t_f.mean(dim=1, keepdim=True)) / (t_f.std(dim=1, keepdim=True) + 1e-6)
+    return (
+        F.kl_div(
+            F.log_softmax(s_z / T, dim=1),
+            F.softmax(t_z / T, dim=1),
+            reduction="batchmean",
+        )
+        * (T * T)
+    )
+
+
 def run_post_cle_pot_qat_v3(
     exp_cle: Phase6FusedNet,
     x_train_norm: torch.Tensor,
@@ -590,6 +610,9 @@ def run_post_cle_pot_qat_v3(
     weight_decay: float = 1e-4,
     self_kd_alpha: float = 0.80,
     self_kd_T: float = 3.0,
+    external_teacher: nn.Module | None = None,
+    teacher_kd_alpha: float = 0.0,
+    teacher_kd_T: float = 3.0,
     kure_lambda: float = 0.0,
     act_overflow_lambda: float = 0.0,
     ema_decay: float = 0.995,
@@ -644,6 +667,14 @@ def run_post_cle_pot_qat_v3(
     for p in ref_fp32.parameters():
         p.requires_grad_(False)
 
+    ext_t: nn.Module | None = None
+    if float(teacher_kd_alpha) > 0.0:
+        if external_teacher is None:
+            raise ValueError("teacher_kd_alpha > 0.0 requires external_teacher to be provided.")
+        ext_t = external_teacher.to(dev).eval()
+        for p in ext_t.parameters():
+            p.requires_grad_(False)
+
     ema = ModelEMA(qat, decay=ema_decay, copy_keys=("act_max", "initialized"))
     param_groups = build_param_groups(qat, wd=weight_decay, wd_dw_mult=1.0)
     opt = torch.optim.AdamW(param_groups, lr=lr)
@@ -678,7 +709,24 @@ def run_post_cle_pot_qat_v3(
             s_out = qat(xb)
             with torch.no_grad():
                 f_out = ref_fp32(xb)
-            loss = _self_kd_logit_std(s_out, f_out, yb, alpha=self_kd_alpha, T=self_kd_T)
+            if ext_t is not None:
+                with torch.no_grad():
+                    t_out = ext_t(xb)
+                ce_loss = F.cross_entropy(s_out, yb)
+                l_ext = _kl_logit_std_only(s_out, t_out, T=teacher_kd_T)
+                l_self = (
+                    _kl_logit_std_only(s_out, f_out, T=self_kd_T)
+                    if float(self_kd_alpha) > 0.0
+                    else s_out.new_zeros(())
+                )
+                ce_alpha = max(0.0, 1.0 - float(self_kd_alpha) - float(teacher_kd_alpha))
+                loss = (
+                    float(teacher_kd_alpha) * l_ext
+                    + float(self_kd_alpha) * l_self
+                    + ce_alpha * ce_loss
+                )
+            else:
+                loss = _self_kd_logit_std(s_out, f_out, yb, alpha=self_kd_alpha, T=self_kd_T)
             if kure_lambda > 0.0:
                 loss = loss + float(kure_lambda) * kure_loss(qat)
 
@@ -770,6 +818,8 @@ def run_post_cle_pot_qat_v3(
         "best_fakeq_val": best_acc,
         "best_epoch": int(best_ep),
         "best_branch": best_branch,
+        "teacher_kd_alpha": float(teacher_kd_alpha),
+        "self_kd_alpha": float(self_kd_alpha),
         "top_k_meta": [
             {k: v for k, v in c.items() if k != "model"}
             for c in candidates_out
@@ -834,6 +884,7 @@ def run_phase6_ptq_and_qat_v3(
     y_val: torch.Tensor,
     *,
     fp32_candidates: dict[str, nn.Module] | None = None,
+    force_fp32_stage: str | None = None,
     qat_epochs: int = 25,
     bn_freeze_epoch: int = 19,
     bs: int = 128,
@@ -842,6 +893,8 @@ def run_phase6_ptq_and_qat_v3(
     qat_warmup_epochs: int = 3,
     self_kd_alpha: float = 0.80,
     self_kd_T: float = 3.0,
+    teacher_kd_alpha: float = 0.0,
+    teacher_kd_T: float = 3.0,
     kure_lambda: float = 0.0,
     scale_anchor_source: str = "ptq0_cle",
     parity_max_delta: float = 0.015,
@@ -858,11 +911,14 @@ def run_phase6_ptq_and_qat_v3(
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Runs dual PTQ-0 (CLE) selection, post-CLE PoT-QAT v3 (Pass 1 + optional REANCHOR), and CPU winner promotion."""
-    del teacher_model, bn_freeze_epoch, use_sam  # Post-CLE PoT-QAT anchors to exp_cle directly with zero BN updates.
+    del bn_freeze_epoch, use_sam  # Post-CLE PoT-QAT anchors to exp_cle directly with zero BN updates.
     emit = log or (lambda msg: print(msg, flush=True))
     rdir = Path(run_dir)
     rdir.mkdir(parents=True, exist_ok=True)
     dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
+
+    if float(teacher_kd_alpha) > 0.0 and teacher_model is None:
+        raise ValueError("teacher_kd_alpha > 0.0 requires teacher_model to be non-None.")
 
     # Step A & B: Fuse (float64/CPU float32) -> apply CLE -> evaluate CPU PTQ-0 across available FP32 stages
     raw_cands = dict(fp32_candidates) if fp32_candidates else {"selected": student}
@@ -898,6 +954,18 @@ def run_phase6_ptq_and_qat_v3(
             )
 
     best_ptq0 = max(ptq0_rows, key=lambda r: (float(r["acc_int8"]), float(r["acc_float"])))
+    if force_fp32_stage is not None:
+        matched_rows = [r for r in ptq0_rows if str(r["stage"]) == str(force_fp32_stage)]
+        if not matched_rows:
+            raise ValueError(
+                f"force_fp32_stage={force_fp32_stage!r} not in {[r['stage'] for r in ptq0_rows]}"
+            )
+        best_ptq0 = matched_rows[0]
+        emit(
+            f"[{run_name}] Forced FP32 stage -> {force_fp32_stage} "
+            f"(PTQ-0 CLE={best_ptq0['acc_int8']:.2%}, FP32={best_ptq0['acc_float']:.2%})"
+        )
+
     selected_stage = str(best_ptq0["stage"])
     exp_cle_sel = ptq0_models[selected_stage]
     cle_pairs, cle_diff = cle_stats[selected_stage]
@@ -926,6 +994,8 @@ def run_phase6_ptq_and_qat_v3(
     else:
         raise ValueError(f"Unsupported scale_anchor_source={scale_anchor_source!r}")
 
+    ext_teacher_use = teacher_model if float(teacher_kd_alpha) > 0.0 else None
+
     # Step D & E: Post-CLE PoT-QAT v3 Pass 1 with fail-fast Epoch-0 parity guard
     pass1_cands, qat_info = run_post_cle_pot_qat_v3(
         exp_cle_sel,
@@ -942,6 +1012,9 @@ def run_phase6_ptq_and_qat_v3(
         warmup_epochs=qat_warmup_epochs,
         self_kd_alpha=self_kd_alpha,
         self_kd_T=self_kd_T,
+        external_teacher=ext_teacher_use,
+        teacher_kd_alpha=teacher_kd_alpha,
+        teacher_kd_T=teacher_kd_T,
         kure_lambda=kure_lambda,
         top_k=top_k,
         ema_tie_tol=ema_tie_tol,
@@ -1025,6 +1098,9 @@ def run_phase6_ptq_and_qat_v3(
             warmup_epochs=min(3, max(1, int(reanchor_epochs) // 5)),
             self_kd_alpha=self_kd_alpha,
             self_kd_T=self_kd_T,
+            external_teacher=ext_teacher_use,
+            teacher_kd_alpha=teacher_kd_alpha,
+            teacher_kd_T=teacher_kd_T,
             kure_lambda=kure_lambda,
             top_k=top_k,
             ema_tie_tol=ema_tie_tol,
@@ -1086,8 +1162,10 @@ def run_phase6_ptq_and_qat_v3(
 
     summary = {
         "run_name": run_name,
-        "fp32_selection_criterion": "max_ptq0_cle_int8",
+        "fp32_selection_criterion": f"forced:{force_fp32_stage}" if force_fp32_stage else "max_ptq0_cle_int8",
         "selected_fp32_stage": selected_stage,
+        "teacher_kd_alpha": float(teacher_kd_alpha),
+        "self_kd_alpha": float(self_kd_alpha),
         "ptq0_cle_candidates": ptq0_rows,
         "scale_anchor_source": scale_anchor_source,
         "cle_pairs": int(cle_pairs),
