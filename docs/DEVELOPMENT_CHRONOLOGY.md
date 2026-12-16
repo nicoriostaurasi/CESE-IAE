@@ -61,8 +61,8 @@ flowchart LR
 | `aml-dev` (pre-Phase 2) | `2026-11-30` .. `2026-12-05` | `90f9539` .. `41a1c0c` ($11$) | Merged to `main` (`f584ae6`) | Root notebooks + `experimentos/` + `docs/` | Automated Optuna ONNX search (`t010` at `score 0.0732`, `t029` at `score 0.0661`) |
 | `aml-dev-phase2` *(merged into `aml-dev`)* | `2026-12-06` .. `2026-12-08` | `cac0bee` .. `6791d3f` ($19$) | Merged into `aml-dev` and `main` | `phase2/`, `docs/`, `entregables_finales/` | Clean `phase2/` framework, Waves 1--3 (`EXP-01..06`), `bronce/plata/oro` `10/10` test deliverables |
 | `aml-dev` (Phase 3) | `2026-12-10` .. `2026-12-15` | `3bcdac8` .. `d81110b` ($10$) + docs/notebooks | Active branch (unmerged to `main`) | `phase3/`, `notebooks/entrenamiento_phase3_colab.ipynb`, `experimentos/` | $350$-ep `CutMix`/`TrivialAugment`/annealing, PoT-QAT v2, first $350$-ep run ($61.90\%$), transfer-gap diagnosis |
-| `aml-dev-phase4` | `2026-12-13` .. `2026-12-15` | `56e591c` .. `95b5c03` ($17$) | **CLOSED (Promoted `plata.onnx`)** | `phase4/`, `notebooks/entrenamiento_phase4_colab.ipynb`, `tests/`, `entregables_finales/plata.*` | `exp01_c3_96` hits **$65.46\%$ `val` / $63.85\%$ `test` `int8` (`score 0.05346`, promoted `plata.onnx`)**; `~50k` ceiling mapped (`c3_80`, `c2_64_c3_92`, `c2_76_c3_84_reglite`) |
-| `aml-dev-phase5` | `2026-12-15` | `2dbd284` .. `82f1e6a` + closure docs | **CLOSED (Promoted `oro.onnx`)** | `phase5/`, `notebooks/entrenamiento_phase5_colab.ipynb`, `experimentos/`, `tests/`, `entregables_finales/oro.*` | `EXP-06b` (`QAT-P5-REANCHOR`) hits **$61.85\%$ `val` / $60.70\%$ `test` `int8` (`score 0.04036`, `+1.90 pp` over `EXP-06a`, promoted `oro.onnx`)** |
+| `aml-dev-phase4` | `2026-12-13` .. `2026-12-15` | `56e591c` .. `95b5c03` ($17$) | **CLOSED (Merged into `aml-dev`, promoted `plata.onnx`)** | `phase4/`, `notebooks/entrenamiento_phase4_colab.ipynb`, `tests/`, `entregables_finales/plata.*` | `exp01_c3_96` hits **$65.46\%$ `val` / $63.85\%$ `test` `int8` (`score 0.05346`, promoted `plata.onnx`)**; `~50k` ceiling mapped (`c3_80`, `c2_64_c3_92`, `c2_76_c3_84_reglite`) |
+| `aml-dev-phase5` | `2026-12-15` | `2dbd284` .. `cfcc115` | **CLOSED (Merged into `aml-dev`, promoted `oro.onnx`)** | `phase5/`, `notebooks/entrenamiento_phase5_colab.ipynb`, `experimentos/`, `tests/`, `entregables_finales/oro.*` | `EXP-06b` (`QAT-P5-REANCHOR`) hits **$61.85\%$ `val` / $60.70\%$ `test` `int8` (`score 0.04036`, `+1.90 pp` over `EXP-06a`, promoted `oro.onnx`)** |
 
 ---
 
@@ -221,7 +221,7 @@ Branched from `aml-dev-phase4` (`95b5c03`) to upgrade the **Oro** deliverable (`
   - `results/`: Auditable promotion artifacts (`oro_test_eval.json`, `deliverables_summary.json`, `deliverables_summary.md`).
 - `notebooks/` & `experimentos/`: Clean Colab templates and canonical executed runs (`01_entrenamiento_phase3_colab.ipynb`, `01_entrenamiento_phase4_colab.ipynb`, `01_entrenamiento_phase5_colab.ipynb`).
 - `tests/`, `phase4/test_phase4_pipeline.py` & `tests/test_phase5_oro_parity.py`: Deterministic CPU unit and regression suites.
-- `docs/`: `PHASE5_RESULTS_AND_CONCLUSIONS.md`, `PHASE4_RESULTS_AND_CONCLUSIONS.md`, `PHASE2_RESULTS_AND_CONCLUSIONS.md`, `DEVELOPMENT_CHRONOLOGY.md`.
+- `docs/`: `PHASE5_RESULTS_AND_CONCLUSIONS.md`, `PHASE4_RESULTS_AND_CONCLUSIONS.md`, `PHASE3_RESULTS_AND_CONCLUSIONS.md`, `PHASE2_RESULTS_AND_CONCLUSIONS.md`, `DEVELOPMENT_CHRONOLOGY.md`.
 - `entregables_finales/`: Frozen deliverables (`bronce.*`, `plata.*`, `oro.*` + official JSON audits).
 
 ---
