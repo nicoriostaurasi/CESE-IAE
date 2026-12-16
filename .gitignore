@@ -28,3 +28,5 @@ salidas/
 !.env.example
 **/.DS_Store
 /runs
+/plan
+**/to_clean/

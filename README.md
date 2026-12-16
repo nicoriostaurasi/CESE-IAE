@@ -6,13 +6,13 @@ Proyecto final de la Especialización en Sistemas Embebidos / Inteligencia Artif
 
 ## 1. Resultados Oficiales en `test` (10 000 imágenes, CPU)
 
-Los tres entregables finales congelados en [`entregables_finales/`](entregables_finales/) corresponden a **tres modelos completamente separados** (arquitecturas y hashes SHA-256 distintos, sin superposición), acreditan los **tres niveles del TP (calificación 10/10)** y registran un **`score` oficial mínimo de competencia de `0.0592`** (`10.55x` menos Flash, `2.40x` menos RAM y `42.27x` menos MACs que `baseline_resnet56` en `plata.onnx`):
+Los tres entregables finales congelados en [`entregables_finales/`](entregables_finales/) corresponden a **tres modelos completamente separados** (arquitecturas y hashes SHA-256 distintos, sin superposición), acreditan los **tres niveles del TP (calificación 10/10)** y registran un **`score` oficial mínimo de competencia de `0.0535`** (`0.05346`, `11.86x` menos Flash, `2.40x` menos RAM y `44.25x` menos MACs que `baseline_resnet56` en `plata.onnx` tras el cierre de Fase 4; reporte completo en [`PHASE4_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE4_RESULTS_AND_CONCLUSIONS.md)):
 
 | Modelo / Entregable | Arquitectura | Parámetros | `.espdl` (KiB) | Pico RAM (KiB) | MACs (M) | Test FP32 (%) | Test `int8` (%) | Niveles Cumplidos | Compite | Score Oficial |
 |---|---|---:|---:|---:|---:|---:|---:|---|---|---:|
 | `baseline_resnet56` *(ref.)* | ResNet-56 (`n=9`) | 859,492 | 949.00 *(971,760 B)* | 48.0 *(49,152 B)* | 125.75 | 72.06 | 71.83 | Ninguno | No | 1.0000 |
 | **[`bronce.onnx`](entregables_finales/bronce.onnx)** (`EXP-02a`) | `conv_s1_maxpool(16) -> 1xBasic(24) -> 3xDWS(48) -> 3xDWS(112) + head(80)` | 67,308 | **92.31** *(94,528 B)* | **20.0** *(20,480 B)* | **3.87** | 63.52 | **63.57** | **`Bronce`, `Plata`** | **Sí** | **0.0640** |
-| **[`plata.onnx`](entregables_finales/plata.onnx)** (`EXP-01`) | `conv_s1_maxpool(16) -> 1xQARep(24) -> 3xDWS(80) -> 3xDWS(112)` | 69,452 | **89.92** *(92,080 B)* | **20.0** *(20,480 B)* | **2.97** | 64.18 | **63.60** | **`Bronce`, `Plata`** | **Sí** | **0.0592** *(mejor)* |
+| **[`plata.onnx`](entregables_finales/plata.onnx)** (`EXP-01-c3_96`, Fase 4) | `conv_s1_maxpool(16) -> 1xQARep(24) -> 3xDWS(80) -> 3xDWS(96)` | 59,548 | **80.02** *(81,936 B)* | **20.0** *(20,480 B)* | **2.84** | 60.71 | **63.85** | **`Bronce`, `Plata`** | **Sí** | **0.0535** *(mejor)* |
 | **[`oro.onnx`](entregables_finales/oro.onnx)** (`EXP-06a`) | `conv_s1_maxpool_qa(12) -> 1xQARep(28) -> 2xDWS_qa(56) -> 2xDWS_qa(96)` | 35,048 | **50.52** *(51,728 B)* | **15.0** *(15,360 B)* | **1.72** | 58.77 | **58.80** | **`Oro`** | No | **0.0335** |
 
 ### Verificación contra Umbrales Oficiales ([`referencias/reglas.json`](referencias/reglas.json))
@@ -20,10 +20,10 @@ Los tres entregables finales congelados en [`entregables_finales/`](entregables_
 | Nivel (`Entregable`) | Requisito `.espdl` | Requisito RAM | Requisito MACs | Requisito `int8` | Resultado Obtenido | Margen |
 |---|---|---|---|---|---|---|
 | **Bronce** (`bronce.onnx`) | `<= 160.0 KiB` | `<= 32.0 KiB` | `<= 30.00 M` | `>= 63.00%` | `92.31 KiB` / `20.0 KiB` / `3.87 M` / **`63.57%`** | `-67.7 KiB` Flash, `-26.1M` MACs, `+0.57 pp` acc |
-| **Plata / Comp.** (`plata.onnx`) | `<= 128.0 KiB` | `<= 24.0 KiB` | `<= 8.00 M` | `>= 62.00%` | `89.92 KiB` / `20.0 KiB` / `2.97 M` / **`63.60%`** | `-38.1 KiB` Flash, `-4.0 KiB` RAM, `+1.60 pp` acc |
+| **Plata / Comp.** (`plata.onnx`) | `<= 128.0 KiB` | `<= 24.0 KiB` | `<= 8.00 M` | `>= 62.00%` | `80.02 KiB` / `20.0 KiB` / `2.84 M` / **`63.85%`** | `-48.0 KiB` Flash, `-4.0 KiB` RAM, `+1.85 pp` acc (`+0.85 pp` comp.) |
 | **Oro** (`oro.onnx`) | `<= 64.0 KiB` | `<= 16.0 KiB` | `<= 2.00 M` | `>= 52.00%` | `50.52 KiB` / `15.0 KiB` / `1.72 M` / **`58.80%`** | `-13.5 KiB` Flash, `-1.0 KiB` RAM, **`+6.80 pp` acc** |
 
-*Unicidad SHA-256 verificada (`.onnx` / `.espdl`):* `bronce.onnx` (`268c8a32…` / `1ef97f60…`), `plata.onnx` (`efb97c72…` / `9f5b91c7…`), `oro.onnx` (`3843929c…` / `7adde053…`).
+*Unicidad SHA-256 verificada (`.onnx` / `.espdl`):* `bronce.onnx` (`268c8a32…` / `1ef97f60…`), `plata.onnx` (`aeac4867…` / `3357362f…`), `oro.onnx` (`3843929c…` / `7adde053…`).
 
 ![Frontera de Pareto Fase 2](figures/pareto_final.png)
 
@@ -128,5 +128,5 @@ Los cuadernos ejecutados en Google Colab T4 (`Runtime 2026.07`, Python 3.12) con
 - [`figures/pareto_final.png`](figures/pareto_final.png) — Frontera de Pareto (Flash `.espdl` y MACs vs. Accuracy `int8`).
 - [`phase2/`](phase2/) — Código fuente reproducible de Fase 2 (`models.py`, `trainer.py`, `quant_hardening.py`, `pruning.py`, `screen_arch.py`, `eval_val.py`, `ledger.py`, `run_exp.py`, `test_phase2_pipeline.py`).
 - [`experimentos/`](experimentos/) — Notebooks ejecutados con trazas completas de Optuna y Waves 1–3 de Fase 2.
-- [`docs/`](docs/) — Análisis técnico ([`ANALYSIS.md`](docs/ANALYSIS.md)), plan de experimentación ([`EXPERIMENTATION_PLAN.md`](docs/EXPERIMENTATION_PLAN.md)), tablero de optimización ([`OPTIMIZATION_PLAN.md`](docs/OPTIMIZATION_PLAN.md)) y reporte completo de métricas y conclusiones de Fase 2 ([`PHASE2_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE2_RESULTS_AND_CONCLUSIONS.md)).
+- [`docs/`](docs/) — Análisis técnico ([`ANALYSIS.md`](docs/ANALYSIS.md)), plan de experimentación ([`EXPERIMENTATION_PLAN.md`](docs/EXPERIMENTATION_PLAN.md)), tablero de optimización ([`OPTIMIZATION_PLAN.md`](docs/OPTIMIZATION_PLAN.md)), reporte de Fase 2 ([`PHASE2_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE2_RESULTS_AND_CONCLUSIONS.md)) y cierre de Fase 4 ([`PHASE4_RESULTS_AND_CONCLUSIONS.md`](docs/PHASE4_RESULTS_AND_CONCLUSIONS.md)).
 - [`referencias/`](referencias/) — Evaluador oficial inmutable (`evaluar.py`), `reglas.json`, `datos.py`, `modelos.py` y `baseline_resnet56`.
