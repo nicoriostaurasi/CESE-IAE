@@ -32,7 +32,7 @@ from phase4.quant_hardening import quiet_esp_ppq_io
 DELIVERABLE_SPECS: tuple[tuple[str, str], ...] = (
     ("bronce", "Bronce Deliverable (EXP-02a)"),
     ("plata", "Plata Deliverable (EXP-01-c3_96, Comp. Best)"),
-    ("oro", "Oro Deliverable (EXP-06a)"),
+    ("oro", "Oro Deliverable (EXP-06b)"),
 )
 
 MODEL_COLORS: dict[str, str] = {
@@ -432,7 +432,7 @@ def plot_incremental_pareto(
     *,
     deliverables_dir: Path = REPO_ROOT / "entregables_finales",
 ) -> Path:
-    """Plots incremental stage-by-stage Pareto improvements: Parciales -> Optuna -> Phase 2 -> Phase 3/4."""
+    """Plots incremental stage-by-stage Pareto improvements: Parciales -> Optuna -> Phase 2 -> Phase 3/4/5."""
     off = _load_official_deliverable_metrics(deliverables_dir)
     br, pl, oro = off["bronce"], off["plata"], off["oro"]
 
@@ -446,7 +446,7 @@ def plot_incremental_pareto(
     test_points = [
         ("Parcial Bronce\n(63.51%, 0.1197)", 154.22, 9.669, 63.51, 0.11970, "#8c564b", "s", 85, (-26, 40), (-78, 22)),
         ("Parcial Plata\n(62.11%, 0.0847)", 120.25, 5.362, 62.11, 0.08468, "#4b5563", "s", 85, (10, -56), (18, -50)),
-        ("Parcial Oro\n(52.34%, 0.0316)", 52.47, 0.999, 52.34, 0.03160, "#a16207", "s", 85, (10, 16), (12, 12)),
+        ("Parcial Oro\n(52.34%, 0.0316)", 52.47, 0.999, 52.34, 0.03160, "#a16207", "s", 85, (10, 14), (12, 12)),
         (
             f"Final bronce.onnx (EXP-02a)\n({br['acc_int8']*100:.2f}%, {br['score']:.5f})",
             br["pesos_bytes"] / 1024.0,
@@ -468,8 +468,8 @@ def plot_incremental_pareto(
             "#64748b",
             "s",
             85,
-            (28, -42),
-            (28, -42),
+            (14, -34),
+            (14, -34),
         ),
         (
             f"Final plata.onnx (Ph.4 c3_96)\n({pl['acc_int8']*100:.2f}% test, {pl['score']:.5f})",
@@ -480,32 +480,45 @@ def plot_incremental_pareto(
             MODEL_COLORS["plata"],
             "*",
             245,
-            (-112, 34),
-            (-118, 34),
+            (-116, 40),
+            (-120, 40),
         ),
         (
-            f"Final oro.onnx (EXP-06a)\n({oro['acc_int8']*100:.2f}%, {oro['score']:.5f})",
+            "Phase 2 oro.onnx (EXP-06a)\n(58.80% test, 0.03346)",
+            50.52,
+            1.720,
+            58.80,
+            0.03346,
+            "#a16207",
+            "s",
+            80,
+            (-12, -46),
+            (-10, -46),
+        ),
+        (
+            f"Final oro.onnx (Ph.5 EXP-06b)\n({oro['acc_int8']*100:.2f}% test, {oro['score']:.5f})",
             oro["pesos_bytes"] / 1024.0,
             oro["macs"] / 1e6,
             oro["acc_int8"] * 100.0,
             oro["score"],
             MODEL_COLORS["oro"],
             "*",
-            220,
-            (16, -24),
-            (16, -24),
+            235,
+            (16, -16),
+            (16, -16),
         ),
-        ("Ph.4 c2_64_c3_92\n(62.83% test*, 0.04697)", 70.67, 2.447, 62.83, 0.04697, "#9333ea", "s", 68, (-115, -36), (-115, -36)),
+        ("Ph.4 c2_64_c3_92\n(62.83% test*, 0.04697)", 70.67, 2.447, 62.83, 0.04697, "#9333ea", "s", 68, (-132, -10), (-126, -10)),
     ]
 
     val_points = [
         ("Optuna R1 t010 (val 64.28%)\nReLU6 LUTs, CLE=0", 109.80, 3.868, 64.28, 0.07320, "#7c3aed", "D", 68, (-36, 30), (14, 22)),
         ("Optuna R2 t029 (val 66.64%)\n30 KiB RAM > Plata", 94.28, 4.126, 66.64, 0.06610, "#dc2626", "D", 72, (12, 16), (14, 16)),
-        ("EXP-05 Step 1 prune (val 63.32%)", 134.09, 8.010, 63.32, 0.10250, "#9ca3af", "o", 55, (-12, -26), (-48, -28)),
-        ("Phase 3 c3_96 bae483a\n(val 61.90%)", 80.02, 2.842, 61.90, 0.05346, "#6b7280", "o", 62, (-20, -48), (-18, -48)),
-        ("Ph.4 c3_96 QAT-v3 (val 65.46%)", 80.02, 2.842, 65.46, 0.05346, "#059669", "^", 80, (-120, 44), (-125, 44)),
-        ("Ph.4 c3_80 (val 62.28%)", 71.11, 2.725, 62.28, 0.04830, "#ea580c", "o", 56, (-115, -62), (-115, -62)),
-        ("Ph.4 c2_76_c3_84 reglite\n(val 63.46%)", 71.61, 2.656, 63.46, 0.04829, "#0891b2", "o", 60, (-122, 2), (-124, 2)),
+        ("EXP-05 Step 1 prune (val 63.32%)", 134.09, 8.010, 63.32, 0.10250, "#9ca3af", "o", 55, (-14, -30), (-20, -28)),
+        ("Phase 3 c3_96 bae483a\n(val 61.90%)", 80.02, 2.842, 61.90, 0.05346, "#6b7280", "o", 62, (32, -68), (36, -68)),
+        ("Ph.4 c3_96 QAT-v3 (val 65.46%)", 80.02, 2.842, 65.46, 0.05346, "#059669", "^", 80, (-120, 48), (-125, 48)),
+        ("Ph.4 c3_80 (val 62.28%)", 71.11, 2.725, 62.28, 0.04830, "#ea580c", "o", 56, (-126, -64), (-122, -64)),
+        ("Ph.4 c2_76_c3_84 reglite\n(val 63.46%)", 71.61, 2.656, 63.46, 0.04829, "#0891b2", "o", 60, (-132, 8), (-128, 8)),
+        ("Ph.5 EXP-06b REANCHOR\n(val 61.85%)", 62.06, 1.928, 61.85, 0.04036, "#ca8a04", "^", 76, (-110, -14), (-106, -14)),
     ]
 
     # Plot filled markers for official test deliverables
@@ -550,8 +563,9 @@ def plot_incremental_pareto(
         ((120.25, 62.11), (94.28, 66.64), (5.362, 62.11), (4.126, 66.64), "#dc2626", "-"),
         ((94.28, 66.64), (89.92, 63.60), (4.126, 66.64), (2.975, 63.60), "#64748b", "-"),
         ((89.92, 63.60), (pl["pesos_bytes"] / 1024.0, pl["acc_int8"] * 100.0), (2.975, 63.60), (pl["macs"] / 1e6, pl["acc_int8"] * 100.0), MODEL_COLORS["plata"], "-"),
-        # Oro track: Parcial Oro -> oro.onnx
-        ((52.47, 52.34), (oro["pesos_bytes"] / 1024.0, oro["acc_int8"] * 100.0), (0.999, 52.34), (oro["macs"] / 1e6, oro["acc_int8"] * 100.0), MODEL_COLORS["oro"], "-"),
+        # Oro track: Parcial Oro -> Phase 2 EXP-06a -> Phase 5 Final oro.onnx (EXP-06b)
+        ((52.47, 52.34), (50.52, 58.80), (0.999, 52.34), (1.720, 58.80), "#a16207", "-"),
+        ((50.52, 58.80), (oro["pesos_bytes"] / 1024.0, oro["acc_int8"] * 100.0), (1.720, 58.80), (oro["macs"] / 1e6, oro["acc_int8"] * 100.0), MODEL_COLORS["oro"], "-"),
         # Phase 3 -> Phase 4 vertical QAT transfer lift on c3=96
         ((80.02, 61.90), (80.02, 65.46), (2.842, 61.90), (2.842, 65.46), "#059669", "-"),
         # EXP-05 pruning trajectory
@@ -628,8 +642,8 @@ def plot_incremental_pareto(
     ax_scr.grid(axis="y", alpha=0.25)
 
     fig.suptitle(
-        "CIFAR-100 ESP32-S3 Incremental Optimization Trajectory: Entregas Parciales -> Optuna -> Phase 2 -> Phase 3 -> Phase 4",
-        fontsize=12.6,
+        "CIFAR-100 ESP32-S3 Incremental Optimization Trajectory: Entregas Parciales -> Optuna -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5",
+        fontsize=12.4,
         fontweight="bold",
         y=0.99,
     )
